@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ykys.dicomparser.mapper.SeriesMapper">
+    <resultMap id="baseMap" type="com.ykys.dicomparser.entity.Series">
+        <id column="COMMONSERIESID" property="commonSeriesId" jdbcType="NUMERIC"/>
+        <result column="COMMONSTUDYID" property="commonStudyId" jdbcType="NUMERIC"/>
+        <result column="STUDYINSTANCEUID" property="studyInstanceUid" jdbcType="VARCHAR"/>
+        <result column="SERIESINSTANCEUID" property="seriesInstanceUid" jdbcType="VARCHAR"/>
+        <result column="MODALITY" property="modality" jdbcType="VARCHAR"/>
+        <result column="SERIESNUMBER" property="seriesNumber" jdbcType="VARCHAR"/>
+        <result column="SERIESDATE" property="seriesDate" jdbcType="DATE"/>
+        <result column="SERIESTIME" property="seriesTime" jdbcType="VARCHAR"/>
+        <result column="PERFORMINGPHYSICIANSNAME" property="performingPhysiciansName" jdbcType="VARCHAR"/>
+        <result column="SERIESDESCRIPTION" property="seriesDescription" jdbcType="VARCHAR"/>
+        <result column="PATIENTPOSITION" property="patientPosition" jdbcType="VARCHAR"/>
+        <result column="PROTOCOLNAME" property="protocolName" jdbcType="VARCHAR"/>
+        <result column="OPERATORSNAME" property="operatorsName" jdbcType="VARCHAR"/>
+        <result column="BODYPARTEXAMINED" property="bodyPartExamined" jdbcType="VARCHAR"/>
+        <result column="LATERALITY" property="laterality" jdbcType="VARCHAR"/>
+        <result column="CALLINGAETITLE" property="callingAeTitle" jdbcType="VARCHAR"/>
+        <result column="STORAGEID" property="storageId" jdbcType="NUMERIC"/>
+        <result column="THUMBPATH" property="thumbPath" jdbcType="VARCHAR"/>
+        <result column="THUMBFILENAME" property="thumbFilename" jdbcType="VARCHAR"/>
+        <result column="COMMENTS" property="comments" jdbcType="VARCHAR"/>
+        <result column="SLICESPACING" property="slicesPacing" jdbcType="VARCHAR"/>
+        <result column="INSTITUTIONNAME" property="institutionName" jdbcType="VARCHAR"/>
+        <result column="STATUS" property="status" jdbcType="NUMERIC"/>
+        <result column="THUMBSTATUS" property="thumbStatus" jdbcType="NUMERIC"/>
+    </resultMap>
+
+    <insert id="save"  keyProperty="commonSeriesId" useGeneratedKeys="true" parameterType="com.ykys.dicomparser.entity.Series">
+        <selectKey keyProperty="commonSeriesId" resultType="int" order="BEFORE">
+            select GENERALSERIES_SEQ.NEXTVAL as commonSeriesId from DUAL
+        </selectKey>
+
+        insert into GENERALSERIES (COMMONSERIESID, COMMONSTUDYID, STUDYINSTANCEUID, SERIESINSTANCEUID, MODALITY,
+                                   SERIESNUMBER, SERIESDATE, SERIESTIME, PERFORMINGPHYSICIANSNAME, SERIESDESCRIPTION,
+                                   PATIENTPOSITION, PROTOCOLNAME, OPERATORSNAME, BODYPARTEXAMINED, LATERALITY,
+                                   CALLINGAETITLE, STORAGEID, THUMBPATH, THUMBFILENAME, COMMENTS, SLICESPACING,
+                                   INSTITUTIONNAME)
+        values (#{commonSeriesId,jdbcType=NUMERIC}, #{commonStudyId,jdbcType=NUMERIC}, #{studyInstanceUid,jdbcType=VARCHAR}, #{seriesInstanceUid,jdbcType=VARCHAR}, #{modality,jdbcType=VARCHAR},
+                #{seriesNumber,jdbcType=VARCHAR}, #{seriesDate,jdbcType=DATE}, #{seriesTime,jdbcType=VARCHAR}, #{performingPhysiciansName,jdbcType=VARCHAR}, #{seriesDescription,jdbcType=VARCHAR},
+                #{patientPosition,jdbcType=VARCHAR}, #{protocolName,jdbcType=VARCHAR}, #{operatorsName,jdbcType=VARCHAR}, #{bodyPartExamined,jdbcType=VARCHAR}, #{laterality,jdbcType=VARCHAR},
+                #{callingAeTitle,jdbcType=VARCHAR}, #{storageId,jdbcType=NUMERIC}, #{thumbPath,jdbcType=VARCHAR}, #{thumbFilename,jdbcType=VARCHAR}, #{comments,jdbcType=VARCHAR}, #{slicesPacing,jdbcType=VARCHAR},
+                #{institutionName,jdbcType=VARCHAR})
+    </insert>
+</mapper>

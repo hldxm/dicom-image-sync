@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<!-- 新主链路 image360 作用域 SQL（代码设计 8.4）：
+     全部查询带 domain/series/path 作用域；明确列出字段，不 select *；
+     本文件没有 <delete>——宽泛 DELETE 不进入新主链路；
+     受限修复 UPDATE 带完整业务键作用域与期望旧标志，影响行数不为 1 即冲突。 -->
+<mapper namespace="com.ykys.dicomparser.mapper.Image360ScopedMapper">
+
+    <resultMap id="recordMap" type="com.ykys.dicomparser.domain.model.Image360Record">
+        <result property="domainId" column="domain_id"/>
+        <result property="seriesInstanceUid" column="series_instance_uid"/>
+        <result property="sopInstanceUid" column="sop_instance_uid"/>
+        <result property="instanceNumber" column="instance_number"/>
+        <result property="patientOrientation" column="patient_orientation"/>
+        <result property="imageType" column="image_type"/>
+        <result property="instanceCreationDate" column="instance_creation_date"/>
+        <result property="instanceCreationTime" column="instance_creation_time"/>
+        <result property="acquisitionNumber" column="acquisition_number"/>
+        <result property="acquisitionDate" column="acquisition_date"/>
+        <result property="acquisitionTime" column="acquisition_time"/>
+        <result property="imageComments" column="image_comments"/>
+        <result property="storageId" column="storage_id"/>
+        <result property="documentPath" column="document_path"/>
+        <result property="documentName" column="document_name"/>
+        <result property="imagePosition" column="image_position"/>
+        <result property="receiveTime" column="receive_time"/>
+        <result property="modality" column="modality"/>
+        <result property="sopClassUid" column="sop_class_uid"/>
+        <result property="imageHeight" column="image_height"/>
+        <result property="imageWidth" column="image_width"/>
+        <result property="bitsAllocated" column="bits_allocated"/>
+        <result property="bitsStored" column="bits_stored"/>
+        <result property="imageOrientation" column="image_orientation"/>
+        <result property="transportStatus" column="transport_status"/>
+        <result property="parseStatus" column="parse_status"/>
+        <result property="fileType" column="file_type"/>
+        <result property="sourceDocumentPath" column="source_document_path"/>
+        <result property="ftpCode" column="ftp_code"/>
+    </resultMap>
+
+    <sql id="allColumns">
+        domain_id, series_instance_uid, sop_instance_uid, instance_number, patient_orientation,
+        image_type, instance_creation_date, instance_creation_time, acquisition_number,
+        acquisition_date, acquisition_time, image_comments, storage_id, document_path,
+        document_name, image_position, receive_time, modality, sop_class_uid, image_height,
+        image_width, bits_allocated, bits_stored, image_orientation, transport_status,
+        parse_status, file_type, source_document_path, ftp_code
+    </sql>
+
+    <!-- SOP 作用域查询仅用于 DICOM（sop 非空）；附件由路径作用域覆盖 -->
+    <select id="selectByDomainSeriesAndSop" resultMap="recordMap">
+        select
+        <include refid="allColumns"/>
+        from image360
+        where domain_id = #{domainId}
+          and series_instance_uid = #{seriesInstanceUid}
+          and sop_instance_uid = #{sopInstanceUid}
+    </select>
+
+    <select id="selectByDomainPathAndName" resultMap="recordMap">
+        select
+        <include refid="allColumns"/>
+        from image360
+        where domain_id = #{domainId}
+          and document_path = #{documentPath}
+          and document_name = #{documentName}
+    </select>
+
+    <select id="selectByDomainAndSeries" resultMap="recordMap">
+        select
+        <include refid="allColumns"/>
+        from image360
+        where domain_id = #{domainId}
+          and series_instance_uid = #{seriesInstanceUid}
+    </select>
+
+    <!-- 存量接管预判（2026-09-20 xxx5 切换批 + 二期，设计 v3.20）：
+         检查目录前缀 + ftp_code 双作用域下 transport=1 的完整证据行（全列，
+         resultMap 复用 recordMap——二期台账重建需要 Series UID/modality/
+         文件定位三件套，不再只回路径+parse 两列）。前缀由 Java 侧转义
+         LIKE 通配符（84b518d 同款，检查根含 '_' 字面量的院名目录不误扩）；
+         ftp_code 收窄到本批端点——跨端点同相对路径（日期平面型树易撞）
+         不构成接管证据（F2）。parse 完成判定不在 SQL 做：按文件类别的口径
+         在编排侧（三个 DICOM 类与 jpg 附件须 parse=1，其他现网文件接受
+         parse=1/NULL——现网对不解析文件的成功行留空）；transport=1 且
+         parse=-1 的失败边界行（现网同款口径、本链 toParseFailureRecord
+         同样写）由编排侧剔除——否则全解析失败检查的重试轮会被自己的失败
+         行洗白（F1）。路径作用域查询、只读、无删除。source_document_path
+         无索引时为全表扫——大存量场景配合运维侧 idx_image360_sdp 前缀
+         索引（runbook 换包步骤）。 -->
+    <select id="selectTransportedRecordsUnderPrefix" resultMap="recordMap">
+        select
+        <include refid="allColumns"/>
+        from image360
+        where source_document_path like concat(#{pathPrefix}, '%') escape '\\'
+          and ftp_code = #{ftpCode}
+          and transport_status = 1
+    </select>
+
+    <!-- 列集与现网 save() 完全一致（代码设计 8.4 冻结契约，29 列） -->
+    <insert id="insert">
+        insert into image360 (series_instance_uid, instance_number, sop_instance_uid,
+                              patient_orientation, image_type, instance_creation_date,
+                              instance_creation_time, acquisition_number, acquisition_date,
+                              acquisition_time, image_comments, storage_id, document_path,
+                              document_name, image_position, receive_time, modality,
+                              sop_class_uid, image_height, image_width, bits_allocated,
+                              bits_stored, image_orientation, transport_status, parse_status,
+                              file_type, domain_id, source_document_path, ftp_code)
+        values (#{seriesInstanceUid}, #{instanceNumber}, #{sopInstanceUid},
+                #{patientOrientation}, #{imageType}, #{instanceCreationDate},
+                #{instanceCreationTime}, #{acquisitionNumber}, #{acquisitionDate},
+                #{acquisitionTime}, #{imageComments}, #{storageId}, #{documentPath},
+                #{documentName}, #{imagePosition}, #{receiveTime}, #{modality},
+                #{sopClassUid}, #{imageHeight}, #{imageWidth}, #{bitsAllocated},
+                #{bitsStored}, #{imageOrientation}, #{transportStatus}, #{parseStatus},
+                #{fileType}, #{domainId}, #{sourceDocumentPath}, #{ftpCode})
+    </insert>
+
+    <!-- 受限修复：完整业务键作用域（domain+series+path+name；sop 用 NULL 安全比较覆盖附件，
+         并放行 sop 为空的失败边界行——断点续传后解析成功补全 sop，影响行数不为 1 即冲突）
+         + 期望旧值（不得是已成功行）。receive_time 保留首写时间不覆盖。 -->
+    <update id="repairFlagsAndMetadataByScopedKey">
+        update image360
+        set transport_status  = #{transportStatus},
+            parse_status      = #{parseStatus},
+            sop_instance_uid  = #{sopInstanceUid},
+            instance_number   = #{instanceNumber},
+            patient_orientation = #{patientOrientation},
+            image_type        = #{imageType},
+            instance_creation_date = #{instanceCreationDate},
+            instance_creation_time = #{instanceCreationTime},
+            acquisition_number = #{acquisitionNumber},
+            acquisition_date  = #{acquisitionDate},
+            acquisition_time  = #{acquisitionTime},
+            image_comments    = #{imageComments},
+            image_position    = #{imagePosition},
+            modality          = #{modality},
+            sop_class_uid     = #{sopClassUid},
+            image_height      = #{imageHeight},
+            image_width       = #{imageWidth},
+            bits_allocated    = #{bitsAllocated},
+            bits_stored       = #{bitsStored},
+            image_orientation = #{imageOrientation},
+            file_type         = #{fileType}
+        where domain_id = #{domainId}
+          and series_instance_uid = #{seriesInstanceUid}
+          and document_path = #{documentPath}
+          and document_name = #{documentName}
+          and (sop_instance_uid &lt;=&gt; #{sopInstanceUid} or sop_instance_uid is null)
+          and not (transport_status = 1 and parse_status = 1)
+    </update>
+
+    <!-- 旧链失败残骸吸收（2026-09-24 换包批 B#2；2026-09-29 sop 等值扩展）：
+         路径作用域（domain+path+name+source_document_path，五重身份钉死同一
+         物理文件）+ sop 为空或与 expected 相等 + 非成功行。series/sop/标志/
+         元数据整行按 expected 覆写——旧链失败行携 DWD 归属 series，与文件
+         真值归属不同，吸收即按行 UID 权威重归属；身份列与 receive_time
+         不 SET（谓词已保证相等/保留首写时间；SET sop 在等值时无操作）。
+         老链 dcm 失败行 SOP=文件名去扩展名，与解析真值相等即同一文件身份
+         自证（xxx5 陈年 36＋新鲜 41 笔解锁面）；非空且不同的 sop 不匹配
+         （真冲突）。影响行数不为 1 即冲突。 -->
+    <update id="absorbLegacyFailureRowByPath">
+        update image360
+        set series_instance_uid = #{seriesInstanceUid},
+            sop_instance_uid  = #{sopInstanceUid},
+            transport_status  = #{transportStatus},
+            parse_status      = #{parseStatus},
+            instance_number   = #{instanceNumber},
+            patient_orientation = #{patientOrientation},
+            image_type        = #{imageType},
+            instance_creation_date = #{instanceCreationDate},
+            instance_creation_time = #{instanceCreationTime},
+            acquisition_number = #{acquisitionNumber},
+            acquisition_date  = #{acquisitionDate},
+            acquisition_time  = #{acquisitionTime},
+            image_comments    = #{imageComments},
+            image_position    = #{imagePosition},
+            modality          = #{modality},
+            sop_class_uid     = #{sopClassUid},
+            image_height      = #{imageHeight},
+            image_width       = #{imageWidth},
+            bits_allocated    = #{bitsAllocated},
+            bits_stored       = #{bitsStored},
+            image_orientation = #{imageOrientation},
+            file_type         = #{fileType}
+        where domain_id = #{domainId}
+          and document_path = #{documentPath}
+          and document_name = #{documentName}
+          and source_document_path = #{sourceDocumentPath}
+          and (sop_instance_uid is null or sop_instance_uid = #{sopInstanceUid})
+          and not (transport_status = 1 and parse_status = 1)
+    </update>
+
+    <update id="absorbAttachmentRowByPath">
+        update image360
+        set series_instance_uid = #{seriesInstanceUid},
+            sop_instance_uid  = #{sopInstanceUid},
+            transport_status  = #{transportStatus},
+            parse_status      = #{parseStatus},
+            instance_number   = #{instanceNumber},
+            patient_orientation = #{patientOrientation},
+            image_type        = #{imageType},
+            instance_creation_date = #{instanceCreationDate},
+            instance_creation_time = #{instanceCreationTime},
+            acquisition_number = #{acquisitionNumber},
+            acquisition_date  = #{acquisitionDate},
+            acquisition_time  = #{acquisitionTime},
+            image_comments    = #{imageComments},
+            image_position    = #{imagePosition},
+            modality          = #{modality},
+            sop_class_uid     = #{sopClassUid},
+            image_height      = #{imageHeight},
+            image_width       = #{imageWidth},
+            bits_allocated    = #{bitsAllocated},
+            bits_stored       = #{bitsStored},
+            image_orientation = #{imageOrientation},
+            file_type         = #{fileType}
+        where domain_id = #{domainId}
+          and document_path = #{documentPath}
+          and document_name = #{documentName}
+          and source_document_path = #{sourceDocumentPath}
+          and ftp_code = #{ftpCode}
+          and storage_id = #{storageId}
+          and file_type = #{fileType}
+          and sop_instance_uid is null
+          and (transport_status = -1 or parse_status = -1)
+    </update>
+    <select id="selectByDomainAndSop" resultMap="recordMap">
+        select <include refid="allColumns"/> from image360
+        where domain_id = #{domainId} and sop_instance_uid = #{sopUid}
+    </select>
+</mapper>

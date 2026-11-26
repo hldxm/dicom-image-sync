@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ykys.dicomparser.mapper.SyncEventMapper">
+
+    <!-- 只追加时间线；本文件禁止出现 update/delete（契约测试把守） -->
+    <insert id="insert">
+        insert into sync_event (job_id, hospital_code, event_type, detail)
+        values (#{jobId}, #{hospitalCode}, #{eventType}, #{detail})
+    </insert>
+</mapper>

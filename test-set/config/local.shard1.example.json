@@ -1,0 +1,236 @@
+{
+  "testRoot": "../work/shard1",
+  "resultsRoot": "../results/shard1",
+  "cycleSeconds": 1,
+  "deadlines": {
+    "NORMAL": 180,
+    "RECOVERABLE": 240,
+    "PERMANENT": 240,
+    "HIGH_RISK": 300,
+    "default": 240
+  },
+  "mysql360": {
+    "host": "127.0.0.1",
+    "port": 33060,
+    "database": "localtest_360",
+    "user": "localtest",
+    "passwordEnv": "LOCALTEST_MYSQL_PASSWORD"
+  },
+  "oracle": {
+    "dsn": "127.0.0.1:15210/XEPDB1",
+    "user": "LOCALTEST",
+    "passwordEnv": "LOCALTEST_ORACLE_PASSWORD"
+  },
+  "application": {
+    "command": [
+      "java",
+      "-jar",
+      "artifact/app-under-test.jar",
+      "--spring.config.location=file:profiles/shard1/application-local.yml"
+    ],
+    "cwd": "..",
+    "startupSeconds": 12,
+    "env": {
+      "LOCALTEST_WORK_ROOT": "{workRoot}",
+      "LOCALTEST_FTP_ROOT": "{ftpRoot}",
+      "LOCALTEST_FINAL_ROOT": "{finalRoot}",
+      "LOCALTEST_MYSQL360_PORT": "33060",
+      "LOCALTEST_ORACLE_PORT": "15210",
+      "LOCALTEST_FTP_PORT": "21210"
+    }
+  },
+  "hooks": {
+    "startFtp": [
+      "powershell",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "../scripts/start_ftp.ps1",
+      "-Root",
+      "{ftpRoot}",
+      "-StateFile",
+      "{workRoot}/ftp-service.json",
+      "-FaultControl",
+      "{ftpFaultControl}",
+      "-WorkingDirectory",
+      "{testSetRoot}",
+      "-Port",
+      "21210"
+    ],
+    "stopFtp": [
+      "powershell",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "../scripts/stop_ftp.ps1",
+      "-StateFile",
+      "{workRoot}/ftp-service.json"
+    ],
+    "ftpPermanentOn": [
+      "powershell",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "../scripts/stop_ftp.ps1",
+      "-StateFile",
+      "{workRoot}/ftp-service.json"
+    ],
+    "ftpPermanentOff": [
+      "powershell",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "../scripts/start_ftp.ps1",
+      "-Root",
+      "{ftpRoot}",
+      "-StateFile",
+      "{workRoot}/ftp-service.json",
+      "-FaultControl",
+      "{ftpFaultControl}",
+      "-WorkingDirectory",
+      "{testSetRoot}",
+      "-Port",
+      "21210"
+    ],
+    "createToctouTarget": [
+      "python",
+      "../scripts/create_toctou_target.py",
+      "--case-root",
+      "{caseRoot}",
+      "--final-root",
+      "{finalRoot}"
+    ],
+    "stopMysql360": [
+      "docker",
+      "compose",
+      "--env-file",
+      "../env/shard1.env",
+      "-p",
+      "sync-shard1",
+      "-f",
+      "../env/compose.yml",
+      "stop",
+      "mysql360"
+    ],
+    "startMysql360": [
+      "docker",
+      "compose",
+      "--env-file",
+      "../env/shard1.env",
+      "-p",
+      "sync-shard1",
+      "-f",
+      "../env/compose.yml",
+      "start",
+      "mysql360"
+    ],
+    "stopOracle": [
+      "docker",
+      "compose",
+      "--env-file",
+      "../env/shard1.env",
+      "-p",
+      "sync-shard1",
+      "-f",
+      "../env/compose.yml",
+      "stop",
+      "oracle"
+    ],
+    "startOracle": [
+      "docker",
+      "compose",
+      "--env-file",
+      "../env/shard1.env",
+      "-p",
+      "sync-shard1",
+      "-f",
+      "../env/compose.yml",
+      "start",
+      "oracle"
+    ],
+    "makeFinalReadOnly": [
+      "powershell",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "../scripts/toggle_final_readonly.ps1",
+      "-Mode",
+      "readonly",
+      "-Root",
+      "{finalRoot}",
+      "-StateFile",
+      "{workRoot}/final-root-acl.xml"
+    ],
+    "makeFinalWritable": [
+      "powershell",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "../scripts/toggle_final_readonly.ps1",
+      "-Mode",
+      "writable",
+      "-Root",
+      "{finalRoot}",
+      "-StateFile",
+      "{workRoot}/final-root-acl.xml"
+    ],
+    "blockExternal": [
+      "powershell",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "../scripts/block_external.ps1",
+      "-FtpStateFile",
+      "{workRoot}/ftp-service.json",
+      "-HangStateFile",
+      "{workRoot}/hanging-service.json",
+      "-EventFile",
+      "{workRoot}/external-hang-event.json",
+      "-WorkingDirectory",
+      "{testSetRoot}",
+      "-Port",
+      "21210"
+    ],
+    "releaseExternal": [
+      "powershell",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "../scripts/release_external.ps1",
+      "-FtpRoot",
+      "{ftpRoot}",
+      "-FtpStateFile",
+      "{workRoot}/ftp-service.json",
+      "-HangStateFile",
+      "{workRoot}/hanging-service.json",
+      "-FaultControl",
+      "{ftpFaultControl}",
+      "-WorkingDirectory",
+      "{testSetRoot}",
+      "-Port",
+      "21210"
+    ],
+    "makeFinalUnavailable": [
+      "python",
+      "../scripts/toggle_final_root.py",
+      "offline",
+      "--root",
+      "{finalRoot}"
+    ],
+    "makeFinalAvailable": [
+      "python",
+      "../scripts/toggle_final_root.py",
+      "online",
+      "--root",
+      "{finalRoot}"
+    ]
+  }
+}

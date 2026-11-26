@@ -1,0 +1,100 @@
+server:
+  port: 18090
+
+spring:
+  application:
+    name: sync-monitor
+  jackson:
+    default-property-inclusion: non_null
+
+# ---------------------------------------------------------------------------
+# 监控服务配置。mode=mock（默认）：内置演示数据，不连任何库；
+# mode=live：只读连接 360_db + 自身趋势库 sync_monitor。
+# 生产凭据一律环境变量注入，仓库不留缺省值。
+# ---------------------------------------------------------------------------
+sync-monitor:
+  mode: ${SYNC_MONITOR_MODE:mock}
+  snapshot-minutes: ${SYNC_MONITOR_SNAPSHOT_MINUTES:5}   # 快照采集周期：周期尾前 2 分钟预热、整点发布，页面只读现成快照
+  redline-percent: 95      # 与主服务下载门禁高水位同口径
+  warn-percent: 85
+  query-timeout-seconds: ${SYNC_MONITOR_QUERY_TIMEOUT_SECONDS:10}   # 页面查询 SQL 执行上限，超限降级（零值+黄条）而非无限占库
+  trend-baseline-v2-enabled: ${SYNC_MONITOR_TREND_BASELINE_V2_ENABLED:false}   # 累计量首次基线（全历史聚合，分钟级）默认关：受控初始化才显式开启；各院文件量同源此表，开关开后一并出现
+  mount-point: /home/xxxSoftware/mount   # 共享挂载点：df 口径水位探测锚（影子期院级目录未建也可探测）
+  db360:
+    url: ${SYNC_MONITOR_DB360_URL:jdbc:mysql://127.0.0.1:3306/360_db?characterEncoding=utf-8&serverTimezone=GMT%2B8&useSSL=false}
+    username: ${SYNC_MONITOR_DB360_USERNAME:}
+    password: ${SYNC_MONITOR_DB360_PASSWORD:}
+    maximum-pool-size: 4
+  monitor-db:
+    url: ${SYNC_MONITOR_MON_URL:jdbc:mysql://127.0.0.1:3306/sync_monitor?characterEncoding=utf-8&serverTimezone=GMT%2B8&useSSL=false}
+    username: ${SYNC_MONITOR_MON_USERNAME:}
+    password: ${SYNC_MONITOR_MON_PASSWORD:}
+    maximum-pool-size: 2
+  seaweed:
+    # 集群存储采集（只读状态查询 GET，不调用任何管理/写接口）。
+    # 只走 master 入口：/cluster/status 选主 → 当任 Leader 的 /dir/status（槽位口径 Max/Free）；
+    # 不直连 volume server（生产分散九台存储机，不归监控责任田）。
+    # 生产 master 任一 peer：http://192.0.2.34:9333（35/36 为 raft peers，leader 切换免改配置）。
+    enabled: ${SYNC_MONITOR_WEED_ENABLED:false}
+    master-url: ${SYNC_MONITOR_WEED_MASTER:http://127.0.0.1:9333}
+    timeout-ms: 4000
+  service:
+    # 主服务进程探测（服务状态页 + 总览红色告警）：只读 /proc 按 cmdline
+    # 特征串匹配（如主服务 jar 名）。空 = 关闭；仅与主服务同机部署时有效，
+    # Windows 开发机无 /proc 自动跳过，不会误报。
+    process-pattern: ${SYNC_MONITOR_SERVICE_PATTERN:}
+  write-probe:
+    # 存储写入可用性探针（存储页卡片 + 总览告警）：每 interval 分钟向
+    # <mount-point>/.sync-monitor-probe/ 写一批小文件（逐文件 fsync 到存储）再全删，
+    # 任一写/删失败红告警——抓"剩余空间充足但写入全失败"的历史故障形态
+    # （df 水位与 SeaweedFS 槽位都看不见这层）。
+    # 对只读监控的刻意例外：只写该目录内本轮随机名原子新建的文件、随写随删、
+    # 不碰业务路径；默认关，env 显式开启。
+    enabled: ${SYNC_MONITOR_WRITE_PROBE_ENABLED:false}
+    interval-minutes: ${SYNC_MONITOR_WRITE_PROBE_INTERVAL_MINUTES:30}
+    files: 8
+    file-size-kb: 64
+  throughput:
+    # 吞吐趋势（服务状态页历史卡）：/proc 计数器 10 秒差值采样写自建趋势库
+    # （throughput_sample 原始 14 天 + throughput_minute 分钟桶 180 天）；
+    # 三档载荷每 refresh-ms 由服务端自身时钟算好进缓存——页面打开/缩放
+    # 零查询零计算。采样与预热均在自有线程，不占 @Scheduled 公共线程。
+    sample-seconds: ${SYNC_MONITOR_THROUGHPUT_SAMPLE_SECONDS:10}
+    raw-retention-days: 14
+    minute-retention-days: 180
+    refresh-ms: 600000
+  hospitals:
+    - code: xxx1
+      name: 医院1
+      final-root: /home/xxxSoftware/mount/new/unstructure/xxx1
+    - code: xxx2
+      name: 医院2
+      final-root: /home/xxxSoftware/mount/new/unstructure/xxx2
+    - code: xxx3
+      name: 医院3
+      final-root: /home/xxxSoftware/mount/new/unstructure/xxx3
+    - code: xxx4
+      name: 医院4
+      final-root: /home/xxxSoftware/mount/new/unstructure/xxx4
+    - code: xxx5
+      name: 医院5
+      # 模态分账号拆通道（jar 侧 6d3f4ab）：xxx5_ct/xxx5_dr/xxx5_mri 与 xxx5 同域
+      # 共归属，台账四码聚合一卡；9-20 切换上线后四码并行在扫。
+      # 未配 active-codes：心跳按 codes 全集逐码判最差（复审 F3），总量聚合同集合；
+      # 本体 xxx5 退役时再收窄 active-codes 为 [xxx5_ct, xxx5_dr, xxx5_mri] 防冻结
+      # 游标长期误报（总量聚合不随之收窄）
+      codes: [xxx5, xxx5_ct, xxx5_dr, xxx5_mri]
+      final-root: /home/xxxSoftware/mount/new/unstructure/xxx5-new
+    - code: xxx11
+      name: 医院11
+      codes: [xxx6, xxx7, xxx8]   # 医院6/医院7/医院8 三院共扫 remote-root，台账三行聚合一卡
+      # final-root 未定稿（影子期零落盘），切换前按现网 transportPath 核对补齐
+    - code: xxx10
+      name: 医院10
+      # final-root 未定稿（影子期零落盘），切换前按现网 transportPath 核对补齐
+
+
+logging:
+  level:
+    root: INFO
+    com.ykys.syncmonitor: INFO

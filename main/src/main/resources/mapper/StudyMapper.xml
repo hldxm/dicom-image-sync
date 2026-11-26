@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ykys.dicomparser.mapper.StudyMapper">
+    <resultMap id="baseMap" type="com.ykys.dicomparser.entity.Study">
+        <id column="COMMONSTUDYID" property="commonStudyId" jdbcType="NUMERIC"/>
+        <result column="HOSPITALID" property="hospitalId" jdbcType="NUMERIC"/>
+        <result column="PATIENTID" property="patientId" jdbcType="VARCHAR"/>
+        <result column="PATIENTNAME" property="patientName" jdbcType="VARCHAR"/>
+        <result column="PATIENTBIRTHDATE" property="patientBirthDate" jdbcType="DATE"/>
+        <result column="PATIENTSEX" property="patientSex" jdbcType="VARCHAR"/>
+        <result column="PATIENTAGE" property="patientAge" jdbcType="VARCHAR"/>
+        <result column="STUDYINSTANCEUID" property="studyInstanceUid" jdbcType="VARCHAR"/>
+        <result column="STUDYDATE" property="studyDate" jdbcType="DATE"/>
+        <result column="STUDYTIME" property="studyTime" jdbcType="VARCHAR"/>
+        <result column="ACCESSIONNUMBER" property="accessionNumber" jdbcType="VARCHAR"/>
+        <result column="REFERRINGPHYSICIANSNAME" property="referringPhysiciansName" jdbcType="VARCHAR"/>
+        <result column="STUDYDESCRIPTION" property="studyDescription" jdbcType="VARCHAR"/>
+        <result column="STUDYID" property="studyId" jdbcType="VARCHAR"/>
+        <result column="STATUS" property="status" jdbcType="NUMERIC"/>
+        <result column="LASTSTATUSCHANGETIME" property="lastStatusChangeTime" jdbcType="DATE"/>
+        <result column="LASTIMAGERECEIVEDTIME" property="lastImageReceivedTime" jdbcType="DATE"/>
+        <result column="COMMENTS" property="comments" jdbcType="VARCHAR"/>
+    </resultMap>
+
+    <select id="getById" resultMap="baseMap">
+        select * from GENERALSTUDY where COMMONSTUDYID = #{id}
+    </select>
+
+    <insert id="save" keyProperty="commonStudyId" useGeneratedKeys="true" parameterType="com.ykys.dicomparser.entity.Study">
+        <selectKey keyProperty="commonStudyId" resultType="int" order="BEFORE">
+            select GENERALSTUDY_SEQ.NEXTVAL as commonStudyId from DUAL
+        </selectKey>
+
+        insert into GENERALSTUDY (COMMONSTUDYID,HOSPITALID, PATIENTID, PATIENTNAME, PATIENTBIRTHDATE, PATIENTSEX, STUDYINSTANCEUID,
+                                  STUDYDATE, STUDYTIME, ACCESSIONNUMBER, REFERRINGPHYSICIANSNAME, STUDYDESCRIPTION,
+                                  STUDYID, LASTSTATUSCHANGETIME, COMMENTS, PATIENTAGE)
+        values (#{commonStudyId,jdbcType=NUMERIC}, #{hospitalId,jdbcType=NUMERIC}, #{patientId,jdbcType=VARCHAR}, #{patientName,jdbcType=VARCHAR}, #{patientBirthDate,jdbcType=DATE}, #{patientSex,jdbcType=VARCHAR}, #{studyInstanceUid,jdbcType=VARCHAR},
+                #{studyDate,jdbcType=DATE}, #{studyTime,jdbcType=VARCHAR}, #{accessionNumber,jdbcType=VARCHAR}, #{referringPhysiciansName,jdbcType=VARCHAR}, #{studyDescription,jdbcType=VARCHAR},
+                #{studyId,jdbcType=VARCHAR}, #{lastStatusChangeTime,jdbcType=DATE}, #{comments,jdbcType=VARCHAR}, #{patientAge,jdbcType=VARCHAR})
+    </insert>
+
+
+</mapper>

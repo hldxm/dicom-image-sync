@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ykys.dicomparser.mapper.SyncSeriesMapper">
+
+    <!-- 只补不改（与 sync_job 检查级列同语义）：uk(job_id, series_instance_uid)
+         冲突时逐列 COALESCE 补空——追加轮后到的文件可补齐首写缺失字段，
+         已有值不覆盖（跨轮分歧首值胜出）；同 UID 字段冲突由解析段
+         SeriesCandidateIndex 在批内把关 -->
+    <insert id="upsertBatch">
+        insert into sync_series
+            (job_id, series_instance_uid, ftp_code, modality, series_number, series_date,
+             series_time, series_description, patient_position, protocol_name,
+             performing_physicians_name, operators_name, body_part_examined, laterality,
+             slices_spacing, institution_name)
+        values
+        <foreach collection="rows" item="row" separator=",">
+            (#{jobId}, #{row.seriesInstanceUid}, #{row.ftpCode}, #{row.modality},
+             #{row.seriesNumber}, #{row.seriesDate}, #{row.seriesTime}, #{row.seriesDescription},
+             #{row.patientPosition}, #{row.protocolName}, #{row.performingPhysiciansName},
+             #{row.operatorsName}, #{row.bodyPartExamined}, #{row.laterality},
+             #{row.slicesSpacing}, #{row.institutionName})
+        </foreach>
+        ON DUPLICATE KEY UPDATE
+            ftp_code = COALESCE(ftp_code, VALUES(ftp_code)),
+            modality = COALESCE(modality, VALUES(modality)),
+            series_number = COALESCE(series_number, VALUES(series_number)),
+            series_date = COALESCE(series_date, VALUES(series_date)),
+            series_time = COALESCE(series_time, VALUES(series_time)),
+            series_description = COALESCE(series_description, VALUES(series_description)),
+            patient_position = COALESCE(patient_position, VALUES(patient_position)),
+            protocol_name = COALESCE(protocol_name, VALUES(protocol_name)),
+            performing_physicians_name = COALESCE(performing_physicians_name, VALUES(performing_physicians_name)),
+            operators_name = COALESCE(operators_name, VALUES(operators_name)),
+            body_part_examined = COALESCE(body_part_examined, VALUES(body_part_examined)),
+            laterality = COALESCE(laterality, VALUES(laterality)),
+            slices_spacing = COALESCE(slices_spacing, VALUES(slices_spacing)),
+            institution_name = COALESCE(institution_name, VALUES(institution_name))
+    </insert>
+
+    <select id="selectByJobId" resultType="com.ykys.dicomparser.domain.model.ParsedSeriesMetadata">
+        select series_instance_uid, ftp_code, modality, series_number, series_date,
+               series_time, series_description, patient_position, protocol_name,
+               performing_physicians_name, operators_name, body_part_examined, laterality,
+               slices_spacing, institution_name
+        from sync_series
+        where job_id = #{jobId}
+        order by series_instance_uid asc
+    </select>
+</mapper>

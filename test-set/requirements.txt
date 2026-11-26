@@ -1,0 +1,6 @@
+pydicom>=3.0,<4
+PyMySQL>=1.1,<2
+oracledb>=2,<4
+pyftpdlib>=2,<3
+# Optional: unittest works without pytest; install this for richer reports.
+pytest>=8,<10

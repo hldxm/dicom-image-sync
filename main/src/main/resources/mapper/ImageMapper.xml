@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ykys.dicomparser.mapper.ImageMapper">
+    <resultMap id="baseMap" type="com.ykys.dicomparser.entity.Image">
+        <id column="COMMONIMAGEID" property="commonImageId" jdbcType="NUMERIC"/>
+        <result column="COMMONSERIESID" property="commonSeriesId" jdbcType="NUMERIC"/>
+        <result column="SERIESINSTANCEUID" property="seriesInstanceUid" jdbcType="VARCHAR"/>
+        <result column="INSTANCENUMBER" property="instanceNumber" jdbcType="NUMERIC"/>
+        <result column="SOPINSTANCEUID" property="sopInstanceUid" jdbcType="VARCHAR"/>
+        <result column="PATIENTORIENTATION" property="patientOrientation" jdbcType="VARCHAR"/>
+        <result column="IMAGETYPE" property="imageType" jdbcType="VARCHAR"/>
+        <result column="INSTANCECREATIONDATE" property="instanceCreationDate" jdbcType="DATE"/>
+        <result column="INSTANCECREATIONTIME" property="instanceCreationTime" jdbcType="VARCHAR"/>
+        <result column="ACQUISITIONNUMBER" property="acquisitionNumber" jdbcType="VARCHAR"/>
+        <result column="ACQUISITIONDATETIME" property="acquisitionDatetime" jdbcType="VARCHAR"/>
+        <result column="IMAGECOMMENTS" property="imageComments" jdbcType="VARCHAR"/>
+        <result column="STORAGEID" property="storageId" jdbcType="NUMERIC"/>
+        <result column="DOCUMENTPATH" property="documentPath" jdbcType="VARCHAR"/>
+        <result column="DOCUMENTNAME" property="documentName" jdbcType="VARCHAR"/>
+        <result column="IMAGEPOSITION" property="imagePosition" jdbcType="VARCHAR"/>
+        <result column="RECEIVETIME" property="receiveTime" jdbcType="DATE"/>
+        <result column="MODALITY" property="modality" jdbcType="VARCHAR"/>
+        <result column="SOPCLASSUID" property="sopClassUid" jdbcType="VARCHAR"/>
+        <result column="IMAGEHEIGHT" property="imageHeight" jdbcType="NUMERIC"/>
+        <result column="IMAGEWIDTH" property="imageWidth" jdbcType="NUMERIC"/>
+        <result column="BITSALLOCATED" property="bitsAllocated" jdbcType="NUMERIC"/>
+        <result column="BITSSTORED" property="bitsStored" jdbcType="NUMERIC"/>
+        <result column="STATUS" property="status" jdbcType="NUMERIC"/>
+        <result column="COMMENTS" property="comments" jdbcType="VARCHAR"/>
+        <result column="LASTSTATUSCHANGEDATE" property="lastStatusChangeDate" jdbcType="DATE"/>
+        <result column="FILEMD5" property="fileMd5" jdbcType="VARCHAR"/>
+        <result column="FRAMENUM" property="frameNum" jdbcType="NUMERIC"/>
+        <result column="KEYIMAGE" property="keyImage" jdbcType="NUMERIC"/>
+        <result column="IMAGEORIENTATION" property="imageOrientation" jdbcType="VARCHAR"/>
+        <result column="ACQUISITIONDATE" property="acquisitionDate" jdbcType="DATE"/>
+        <result column="ACQUISITIONTIME" property="acquisitionTime" jdbcType="VARCHAR"/>
+        <result column="COMPRESSFLAG" property="compressFlag" jdbcType="NUMERIC"/>
+    </resultMap>
+
+    <insert id="save">
+        <selectKey keyProperty="commonImageId" resultType="int" order="BEFORE">
+            select GENERALIMAGE_SEQ.NEXTVAL as commonImageId from DUAL
+        </selectKey>
+
+        insert into GENERALIMAGE (COMMONIMAGEID, COMMONSERIESID, SERIESINSTANCEUID, INSTANCENUMBER, SOPINSTANCEUID,
+                                  PATIENTORIENTATION, IMAGETYPE, INSTANCECREATIONDATE, INSTANCECREATIONTIME, ACQUISITIONNUMBER,
+                                  ACQUISITIONDATETIME, IMAGECOMMENTS, STORAGEID, DOCUMENTPATH, DOCUMENTNAME, IMAGEPOSITION,
+                                  RECEIVETIME, MODALITY, SOPCLASSUID, IMAGEHEIGHT, IMAGEWIDTH, BITSALLOCATED, BITSSTORED,
+                                  COMMENTS, LASTSTATUSCHANGEDATE, FILEMD5, IMAGEORIENTATION, ACQUISITIONDATE, ACQUISITIONTIME)
+        values (#{commonImageId,jdbcType=NUMERIC}, #{commonSeriesId,jdbcType=NUMERIC}, #{seriesInstanceUid,jdbcType=VARCHAR}, #{instanceNumber,jdbcType=NUMERIC}, #{sopInstanceUid,jdbcType=VARCHAR},
+                #{patientOrientation,jdbcType=VARCHAR}, #{imageType,jdbcType=VARCHAR}, #{instanceCreationDate,jdbcType=DATE}, #{instanceCreationTime,jdbcType=VARCHAR}, #{acquisitionNumber,jdbcType=VARCHAR},
+                #{acquisitionDatetime,jdbcType=VARCHAR}, #{imageComments,jdbcType=VARCHAR}, #{storageId,jdbcType=NUMERIC}, #{documentPath,jdbcType=VARCHAR}, #{documentName,jdbcType=VARCHAR}, #{imagePosition,jdbcType=VARCHAR},
+                #{receiveTime,jdbcType=DATE}, #{modality,jdbcType=VARCHAR}, #{sopClassUid,jdbcType=VARCHAR}, #{imageHeight,jdbcType=NUMERIC}, #{imageWidth,jdbcType=NUMERIC}, #{bitsAllocated,jdbcType=NUMERIC}, #{bitsStored,jdbcType=NUMERIC},
+                #{comments,jdbcType=VARCHAR}, #{lastStatusChangeDate,jdbcType=DATE}, #{fileMd5,jdbcType=VARCHAR}, #{imageOrientation,jdbcType=VARCHAR}, #{acquisitionDate,jdbcType=DATE}, #{acquisitionTime,jdbcType=VARCHAR})
+
+    </insert>
+</mapper>

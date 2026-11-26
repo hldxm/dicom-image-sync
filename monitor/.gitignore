@@ -1,0 +1,8 @@
+# 前端依赖与构建产物（build.bat 可完整重建，不入库）
+frontend/node_modules/
+src/main/resources/static/
+
+# 本地运行产物
+target/
+*.log
+monitor.env

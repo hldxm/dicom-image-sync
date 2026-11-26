@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ykys.dicomparser.mapper.ScanChunkMapper">
+
+    <select id="selectByHospitalForSource" resultType="com.ykys.dicomparser.domain.model.ScanChunk">
+        select id, hospital_code, chunk_path, chunk_depth, status,
+               entry_count, last_scan_at, last_success_at, fail_count
+        from sync_scan_chunk
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+    </select>
+
+    <!-- 幂等建块（同 scan_cursor 的 no-op 式 ON DUPLICATE） -->
+    <insert id="ensureChunkForSource">
+        insert into sync_scan_chunk (source_id, hospital_code, chunk_path, chunk_depth)
+        values (#{sourceId}, #{hospitalCode}, #{chunkPath}, #{chunkDepth})
+        on duplicate key update hospital_code = values(hospital_code)
+    </insert>
+
+    <update id="markScanSuccessForSource">
+        update sync_scan_chunk
+        set status = 'PENDING', entry_count = #{entryCount},
+            last_scan_at = NOW(3), last_success_at = NOW(3), fail_count = 0
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId} and chunk_path = #{chunkPath}
+    </update>
+
+    <!-- 失败：last_scan_at 推进 + fail_count 加一（状态保持 PENDING，和解队列自然限流重试）。
+         SPLIT 防御（2026-09-23 外审 P2）：退役父块不再进扫描集，计数一旦写回永无
+         清零路径（失败面巡检永久误报）——编排层已在劈分落定后隔离事件失败，本条件
+         为纵深防御，拦其它未知路径对退役行的计数回写 -->
+    <update id="markScanFailureForSource">
+        update sync_scan_chunk
+        set last_scan_at = NOW(3), fail_count = fail_count + 1
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId} and chunk_path = #{chunkPath}
+          and status != 'SPLIT'
+    </update>
+
+    <!-- 劈分退役时清零失败计数：SPLIT 是终态谱系标记、父块永不再扫（消化责任在子块），
+         markScanSuccess 的清零不会再跑到它身上——残留的瞬时失败计数会永久污染
+         失败面巡检（fail_count>0）；失败史由 chunk.scan-failed 事件族留痕 -->
+    <update id="markSplitForSource">
+        update sync_scan_chunk
+        set status = 'SPLIT', last_scan_at = NOW(3), fail_count = 0
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId} and chunk_path = #{chunkPath}
+    </update>
+
+    <update id="markFailedForSource">
+        update sync_scan_chunk
+        set status = 'FAILED', last_scan_at = NOW(3), fail_count = fail_count + 1
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId} and chunk_path = #{chunkPath}
+    </update>
+</mapper>

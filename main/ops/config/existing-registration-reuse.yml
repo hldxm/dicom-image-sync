@@ -1,0 +1,19 @@
+# Merge these fields into the EXISTING sync.hospitals entries in the server config.
+# This is a fragment, not a replacement application.yml. Requires the matching new jar.
+# Existing Oracle images are reused only with complete Image/Series/Study evidence.
+# Missing images MUST be inserted; Oracle failures never become successful skips.
+# CT Study drift also requires matching patient/accession and known dates within seven days.
+# Hospital download/registration lists and discovery settings are unchanged.
+sync:
+  hospitals:
+    xxx5:
+      reuse-existing-oracle-registration: true
+    xxx5_ct:
+      reuse-existing-oracle-registration: true
+      allow-directory-study-uid-drift: true
+      allow-shared-study-directories: true
+    xxx5_dr:
+      reuse-existing-oracle-registration: true
+      allow-shared-study-directories: true
+    xxx5_mri:
+      reuse-existing-oracle-registration: true

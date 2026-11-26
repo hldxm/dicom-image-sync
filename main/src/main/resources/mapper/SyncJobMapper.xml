@@ -1,0 +1,510 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ykys.dicomparser.mapper.SyncJobMapper">
+
+    <!-- 可领取：状态集 + 租约空闲/过期；最老优先（8.2），冷却跳过+超取由调用方承担 -->
+    <select id="selectClaimable" resultType="com.ykys.dicomparser.domain.model.SyncJob">
+        select id, hospital_code, remote_study_root, source_id, canonical_job_id,
+               COALESCE(study_instance_uid, linked_study_uid) AS study_instance_uid, state,
+               stable_since, claim_token, claim_expires_at, message,
+               observe_count, ftp_failure_count, empty_observation_count, parse_failure_count,
+               source_missing_count, source_missing_fingerprint,
+               verify_remark,
+               patient_id, patient_name, patient_birth_date, patient_sex, patient_age,
+               study_date, study_time, accession_number, referring_physicians_name,
+               study_description, study_id,
+               first_seen_at, last_state_changed_at, registered_at
+        from sync_job
+        where state in
+        <foreach collection="states" item="item" open="(" separator="," close=")">
+            #{item}
+        </foreach>
+        <if test="hospitalCode != null">
+          and hospital_code = #{hospitalCode}
+        </if>
+          and (claim_expires_at is null or claim_expires_at &lt;= NOW(3))
+          and (next_eligible_at is null or next_eligible_at &lt;= NOW(3))
+        order by first_seen_at asc, id asc
+        limit #{limit}
+    </select>
+
+    <select id="selectById" resultType="com.ykys.dicomparser.domain.model.SyncJob">
+        select id, hospital_code, remote_study_root, source_id, canonical_job_id,
+               COALESCE(study_instance_uid, linked_study_uid) AS study_instance_uid, state,
+               stable_since, claim_token, claim_expires_at, message,
+               observe_count, ftp_failure_count, empty_observation_count, parse_failure_count,
+               source_missing_count, source_missing_fingerprint,
+               verify_remark,
+               patient_id, patient_name, patient_birth_date, patient_sex, patient_age,
+               study_date, study_time, accession_number, referring_physicians_name,
+               study_description, study_id,
+               first_seen_at, last_state_changed_at, registered_at
+        from sync_job
+        where id = #{id}
+    </select>
+
+    <!-- 复核抽样（12 章，PR-V5）：REGISTERED + registered_at 回看窗口内最新优先；
+         窗口/上限由调用方配置约束，保护 Oracle 与 360 的只读复核负载。
+         新鲜宽限（A10-0006 复盘）：注册完成 1 分钟内不抽——行集与状态推进
+         同发布事务，"REGISTERED 但行集空"只应出自夹具直播状态或人工改库，
+         但注册完成瞬间的极端时序不值得立即判死，宽限一轮下轮再查（SQL 侧
+         过滤=新鲜作业不占 limit 坑，不挤老作业）；
+         存量接管（2026-09-20 xxx5 切换批）后"REGISTERED 无 sync_series 行"
+         成为合法大批形态——旧链完成的检查只接管不重注册，复核的 Series 期望
+         源自 sync_series（v6 血缘），对这类作业必然为空、按防御失败=误报。
+         exists 过滤只抽有行集的作业；接管作业的核对走 runbook 侧
+         download.stock-adopted 事件与 Oracle 抽样 SQL。 -->
+    <select id="selectRegisteredForRecheck" resultType="com.ykys.dicomparser.domain.model.SyncJob">
+        select id, hospital_code, remote_study_root, source_id, canonical_job_id,
+               COALESCE(study_instance_uid, linked_study_uid) AS study_instance_uid, state,
+               stable_since, claim_token, claim_expires_at, message,
+               observe_count, ftp_failure_count, empty_observation_count, parse_failure_count,
+               source_missing_count, source_missing_fingerprint,
+               verify_remark,
+               patient_id, patient_name, patient_birth_date, patient_sex, patient_age,
+               study_date, study_time, accession_number, referring_physicians_name,
+               study_description, study_id,
+               first_seen_at, last_state_changed_at, registered_at
+        from sync_job
+        where hospital_code = #{hospitalCode}
+          and state = 'REGISTERED'
+          and registered_at &gt;= #{since}
+          and registered_at &lt; NOW(3) - INTERVAL 1 MINUTE
+          and exists (select 1 from sync_series s where s.job_id = sync_job.id)
+        order by registered_at desc, id desc
+        limit #{limit}
+    </select>
+
+    <!-- 台账状态截面（切换水印 W2）：14 态全量计数 + 最老入账 -->
+    <select id="selectStateCounts" resultType="com.ykys.dicomparser.dto.SyncJobStateCountDTO">
+        select state,
+               count(*)        as cnt,
+               min(first_seen_at) as oldest_first_seen_at
+        from sync_job
+        where hospital_code = #{hospitalCode}
+        group by state
+    </select>
+
+    <!-- 台账锚点（切换水印 W1）：单院最大 id 与最大注册完成时间 -->
+    <select id="selectMaxAnchor" resultType="com.ykys.dicomparser.dto.SyncJobAnchorDTO">
+        select max(id)            as max_job_id,
+               max(registered_at) as max_registered_at
+        from sync_job
+        where hospital_code = #{hospitalCode}
+    </select>
+
+    <!-- 在途核对抽样（切换水印 W3）：REGISTERING + Study UID 已绑定，最老优先 -->
+    <select id="selectRegisteringForReconciliation" resultType="com.ykys.dicomparser.domain.model.SyncJob">
+        select id, hospital_code, remote_study_root, source_id, canonical_job_id,
+               COALESCE(study_instance_uid, linked_study_uid) AS study_instance_uid, state,
+               stable_since, claim_token, claim_expires_at, message,
+               observe_count, ftp_failure_count, empty_observation_count, parse_failure_count,
+               source_missing_count, source_missing_fingerprint,
+               verify_remark,
+               patient_id, patient_name, patient_birth_date, patient_sex, patient_age,
+               study_date, study_time, accession_number, referring_physicians_name,
+               study_description, study_id,
+               first_seen_at, last_state_changed_at, registered_at
+        from sync_job
+        where hospital_code = #{hospitalCode}
+          and state = 'REGISTERING'
+          and COALESCE(study_instance_uid, linked_study_uid) is not null
+        order by first_seen_at asc, id asc
+        limit #{limit}
+    </select>
+
+    <!-- 断供看门狗吞吐计数（2026-09）：只读，hospital_code 走 uk_hospital_root 前缀扫，
+         时间列无索引、逐院行数有界（30 分钟一轮的巡检负载可忽略） -->
+    <select id="countDiscoveredSince" resultType="long">
+        select count(*)
+        from sync_job
+        where hospital_code = #{hospitalCode}
+          and first_seen_at &gt;= #{since}
+    </select>
+
+    <select id="countRegisteredSince" resultType="long">
+        select count(*)
+        from sync_job
+        where hospital_code = #{hospitalCode}
+          and registered_at &gt;= #{since}
+    </select>
+
+    <select id="selectState" resultType="com.ykys.dicomparser.dto.SyncJobStateDTO">
+        select state, claim_token
+        from sync_job
+        where id = #{id}
+    </select>
+
+    <select id="selectStudyUid" resultType="java.lang.String">
+        select COALESCE(study_instance_uid, linked_study_uid)
+        from sync_job
+        where id = #{id}
+    </select>
+
+    <!-- 移动式领取：状态 + 租约双守卫，原子换令牌并转移 -->
+    <update id="tryClaim">
+        update sync_job
+        set state = #{targetState},
+            claim_token = #{claimToken},
+            claim_expires_at = #{claimExpiresAt},
+            last_state_changed_at = NOW(3)
+        where id = #{id}
+          and state = #{expectedState}
+          and (claim_expires_at is null or claim_expires_at &lt;= NOW(3))
+    </update>
+
+    <!-- 同态接管：崩溃恢复只换令牌；不动 state 与 last_state_changed_at，不抢活租约 -->
+    <update id="acquireLease">
+        update sync_job
+        set claim_token = #{claimToken},
+            claim_expires_at = #{claimExpiresAt}
+        where id = #{id}
+          and state = #{expectedState}
+          and (claim_expires_at is null or claim_expires_at &lt;= NOW(3))
+    </update>
+
+    <update id="renewLease">
+        update sync_job
+        set claim_expires_at = #{claimExpiresAt}
+        where id = #{id}
+          and state = #{expectedState}
+          and claim_token = #{claimToken}
+    </update>
+
+    <update id="releaseLease">
+        update sync_job
+        set claim_token = null,
+            claim_expires_at = null
+        where id = #{id}
+          and state = #{expectedState}
+          and claim_token = #{claimToken}
+    </update>
+
+    <!-- 可领性镜像（领取窗饿死根治批）：退避/静默等待到期写回，SQL 领取窗过滤等待行。
+         GREATEST 单调——只推晚不提前：静默 defer 不会覆盖更长退避（提前放行会重新占窗）；
+         无状态守卫（纯调度提示列，内存门禁才是权威执行判定） -->
+    <update id="markNextEligible">
+        update sync_job
+        set next_eligible_at = #{eligibleAt}
+        where id = #{id}
+          and (next_eligible_at is null or next_eligible_at &lt; #{eligibleAt})
+    </update>
+
+    <update id="clearNextEligible">
+        update sync_job
+        set next_eligible_at = null
+        where id = #{id}
+    </update>
+
+    <!-- 带令牌 CAS：段内连续步骤保令牌，段末交接 clearClaim 同笔清令牌；
+         目标 REGISTERED 自动记 registered_at（9.1）。
+         message 空串=保留库内现值：放弃路径（releaseForRetry 等）的失败解释
+         已由 keepAndExplain 先行落账，段末交接不携带新消息时不得抹空——
+         原无条件覆盖让退避首档 30 分钟里运维看到的是无理由的 READY 空作业
+         （静态分析 F-05）；LedgerStatusWriter 的内存视图对 null 本就是保留语义 -->
+    <update id="compareAndSetState">
+        update sync_job
+        set state = #{targetState},
+            message = CASE WHEN #{message} = '' THEN message ELSE #{message} END,
+            last_state_changed_at = NOW(3),
+            registered_at = CASE WHEN #{targetState} = 'REGISTERED'
+                                 THEN NOW(3) ELSE registered_at END
+            <if test="clearClaim">
+                , claim_token = null,
+                claim_expires_at = null
+            </if>
+        where id = #{id}
+          and state = #{expectedState}
+          and claim_token = #{claimToken}
+    </update>
+
+    <!-- 只改消息：null-safe 不相等兜底，防同消息写放大；0 行由仓储层重查区分 -->
+    <update id="updateMessageIfChanged">
+        update sync_job
+        set message = #{message}
+        where id = #{id}
+          and state = #{expectedState}
+          and not (message &lt;=&gt; #{message})
+    </update>
+
+    <!-- 终态复活：回 OBSERVING + 全计数清零 + 清静默锚点与租约（自动/人工共用通道） -->
+    <update id="reviveTerminal">
+        update sync_job
+        set state = 'OBSERVING',
+            message = #{message},
+            stable_since = null,
+            claim_token = null,
+            claim_expires_at = null,
+            observe_count = 0,
+            ftp_failure_count = 0,
+            empty_observation_count = 0,
+            parse_failure_count = 0,
+            source_missing_count = 0,
+            source_missing_fingerprint = null,
+            last_state_changed_at = NOW(3)
+        where id = #{id}
+          and state = #{terminalState}
+    </update>
+
+    <!-- 首绑 Study UID：只允许空值位写入；0 行=已绑定，由仓储层区分同值/冲突 -->
+    <update id="bindStudyUidIfAbsent">
+        update sync_job
+        set study_instance_uid = #{studyInstanceUid}
+        where id = #{id}
+          and study_instance_uid is null and linked_study_uid is null
+    </update>
+
+    <!-- ==================== 发现层（v6 4.4，PR-V2；v6.1 分块）==================== -->
+
+    <select id="selectIdByHospitalRootForSource" resultType="java.lang.Long">
+        select id
+        from sync_job
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+          and remote_study_root = #{remoteStudyRoot}
+    </select>
+
+    <select id="selectByHospitalRootForSource" resultType="com.ykys.dicomparser.domain.model.SyncJob">
+        select id, hospital_code, remote_study_root, source_id, canonical_job_id,
+               COALESCE(study_instance_uid, linked_study_uid) AS study_instance_uid, state,
+               stable_since, claim_token, claim_expires_at, message,
+               observe_count, ftp_failure_count, empty_observation_count, parse_failure_count,
+               source_missing_count, source_missing_fingerprint,
+               verify_remark,
+               patient_id, patient_name, patient_birth_date, patient_sex, patient_age,
+               study_date, study_time, accession_number, referring_physicians_name,
+               study_description, study_id,
+               first_seen_at, last_state_changed_at, registered_at
+        from sync_job
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+          and remote_study_root = #{remoteStudyRoot}
+    </select>
+
+    <!-- 扫描批查（2026-09-28 提速）：目录集合一条 IN 取整行，列与点查完全一致；
+         大集合由仓储层分片（500/批），单条 IN 不超长 -->
+    <select id="selectByHospitalRootsForSource" resultType="com.ykys.dicomparser.domain.model.SyncJob">
+        select id, hospital_code, remote_study_root, source_id, canonical_job_id,
+               COALESCE(study_instance_uid, linked_study_uid) AS study_instance_uid, state,
+               stable_since, claim_token, claim_expires_at, message,
+               observe_count, ftp_failure_count, empty_observation_count, parse_failure_count,
+               source_missing_count, source_missing_fingerprint,
+               verify_remark,
+               patient_id, patient_name, patient_birth_date, patient_sex, patient_age,
+               study_date, study_time, accession_number, referring_physicians_name,
+               study_description, study_id,
+               first_seen_at, last_state_changed_at, registered_at
+        from sync_job
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+          and remote_study_root in
+        <foreach collection="roots" item="root" open="(" separator="," close=")">
+            #{root}
+        </foreach>
+    </select>
+
+    <!-- 请求根配对（外审 SIX-1 收口，2026-09-28）：判等归还 SQL——每请求根一条
+         点查形态的等值查询（where 条件与 selectByHospitalRoot 逐字同形），
+         UNION ALL 融合。等值由列排序规则裁决（与 uk 同口径的 ci 语义，含大小写/
+         重音/尾随空格等价类），Java 侧不再以字符串规则二次判等；uk 保证每请求根
+         至多一行，无配对=未知键。requested_root 原样回显请求拼写；大集合由
+         仓储层分片（500/批） -->
+    <select id="selectRootJobPairsForSource" resultType="com.ykys.dicomparser.dto.SyncJobRootPairDTO">
+        <foreach collection="roots" item="root" separator=" union all ">
+            select #{root} as requested_root, id as job_id
+            from sync_job
+            where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+              and remote_study_root = #{root}
+        </foreach>
+    </select>
+
+    <!-- 已知键集（PR-V6a §21 #28）：台账有行的目录全集，全状态含终态；
+         增量水位只允许裁已知目录的文件，未知目录必须进 diff/upsert（DISCOVERED）；
+         prefix 非空时按块前缀取（uk 前缀范围扫，v6.1 逐块取数） -->
+    <select id="selectKnownRootsForSource" resultType="java.lang.String">
+        select remote_study_root
+        from sync_job
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+        <if test="prefix != null and prefix != ''">
+          and remote_study_root like concat(#{prefix}, '%') escape '\\'
+        </if>
+    </select>
+
+    <!-- 锚定候选：全部非终态（PR-V4 扩面——PARSED/APPENDING/REGISTERING 源端变化
+         清锚点后必须能重新锚定，否则注册静默窗口永不到期饿死检查）；
+         本轮出现新文件的目录由调用方排除（刚到文件，锚定即误判静默） -->
+    <select id="selectAnchoringCandidatesForSource" resultType="com.ykys.dicomparser.domain.model.SyncJob">
+        select id, hospital_code, remote_study_root, source_id, canonical_job_id,
+               COALESCE(study_instance_uid, linked_study_uid) AS study_instance_uid, state,
+               stable_since, claim_token, claim_expires_at, message,
+               observe_count, ftp_failure_count, empty_observation_count, parse_failure_count,
+               source_missing_count, source_missing_fingerprint,
+               verify_remark,
+               patient_id, patient_name, patient_birth_date, patient_sex, patient_age,
+               study_date, study_time, accession_number, referring_physicians_name,
+               study_description, study_id,
+               first_seen_at, last_state_changed_at, registered_at
+        from sync_job
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+          and state in ('DISCOVERED', 'OBSERVING', 'READY', 'TRANSFERRING',
+                        'STAGED', 'PARSED', 'REGISTERING', 'APPENDING')
+          and stable_since is null
+        order by first_seen_at asc, id asc
+        limit #{limit}
+    </select>
+
+    <!-- 发现入账：DISCOVERED 首见即锚定 first_seen（排序键）；uk 冲突由仓储层幂等回落 -->
+    <insert id="insertDiscovered" useGeneratedKeys="true" keyProperty="id">
+        insert into sync_job
+            (hospital_code, source_id, remote_study_root, state, first_seen_at, last_state_changed_at)
+        values
+            (#{hospitalCode}, #{sourceId}, #{remoteStudyRoot}, 'DISCOVERED', NOW(3), NOW(3))
+    </insert>
+
+    <!-- 无主 CAS：发现层发起（REGISTERED→APPENDING 追加/清空/回归复位、QUARANTINED→APPENDING 登记面隔离新文件复活）时行上必须无任何租约痕迹 -->
+    <update id="compareAndSetStateUnclaimed">
+        update sync_job
+        set state = #{targetState},
+            message = #{message},
+            last_state_changed_at = NOW(3)
+        where id = #{id}
+          and state = #{expectedState}
+          and claim_token is null
+          and claim_expires_at is null
+    </update>
+
+    <!-- 锚点语义（防饿死关键）：只在 NULL 位锚定本轮扫描时间，已锚定绝不动 -->
+    <update id="anchorStableSince">
+        update sync_job
+        set stable_since = NOW(3)
+        where id = #{id}
+          and stable_since is null
+    </update>
+
+    <!-- 源端变化：清锚点；仅已锚定时更新（幂等防写放大） -->
+    <update id="markSourceChanged">
+        update sync_job
+        set stable_since = null
+        where id = #{id}
+          and stable_since is not null
+    </update>
+
+    <!-- ==================== 判死/观察计数（v6 6.2，PR-V3）==================== -->
+
+    <!-- 计数递增：原子自增；列名按枚举 choose 硬编码（禁 ${} 拼接）；
+         令牌守卫=被接管的旧持有者写不进来（fencing） -->
+    <update id="incrementJobCounter">
+        update sync_job
+        <set>
+            <choose>
+                <when test="counter.name() == 'OBSERVE'">observe_count = observe_count + 1</when>
+                <when test="counter.name() == 'FTP_FAILURE'">ftp_failure_count = ftp_failure_count + 1</when>
+                <when test="counter.name() == 'EMPTY_OBSERVATION'">empty_observation_count = empty_observation_count + 1</when>
+                <when test="counter.name() == 'SOURCE_MISSING'">source_missing_count = source_missing_count + 1</when>
+                <otherwise>parse_failure_count = parse_failure_count + 1</otherwise>
+            </choose>
+        </set>
+        where id = #{id}
+          and claim_token = #{claimToken}
+    </update>
+
+    <!-- 计数清零：空目录观察被非空快照中断 / FTP 成功连接中断连续故障；
+         与递增同一令牌守卫 -->
+    <update id="clearJobCounter">
+        update sync_job
+        <set>
+            <choose>
+                <when test="counter.name() == 'OBSERVE'">observe_count = 0</when>
+                <when test="counter.name() == 'FTP_FAILURE'">ftp_failure_count = 0</when>
+                <when test="counter.name() == 'EMPTY_OBSERVATION'">empty_observation_count = 0</when>
+                <when test="counter.name() == 'SOURCE_MISSING'">source_missing_count = 0, source_missing_fingerprint = null</when>
+                <otherwise>parse_failure_count = 0</otherwise>
+            </choose>
+        </set>
+        where id = #{id}
+          and claim_token = #{claimToken}
+    </update>
+
+    <!-- 源删缺失观察整写（2026-09-23 审 F2）：计数绝对值与缺失集合指纹同笔落——
+         指纹（排序后缺失路径的 SHA-256 hex）相同=同集第 N 次观察；变化=证据对象
+         轮换，调用方已把 observations 重置为 1（不跨集合继承计数）。绝对值由
+         LedgerStatusWriter 内存视图计算后整写，与递增语句同一"单写者+令牌守卫"
+         前提（SOURCE_MISSING 的 increment 分支自此无调用方，保留=误调用也只
+         走计数列、不落 otherwise 污染 parse_failure_count） -->
+    <update id="recordSourceMissingObservation">
+        update sync_job
+        set source_missing_count = #{observations},
+            source_missing_fingerprint = #{fingerprint}
+        where id = #{id}
+          and claim_token = #{claimToken}
+    </update>
+
+    <!-- ==================== 检查级元数据（v6 4.7，PR-V4）==================== -->
+
+    <!-- 发布事务内落检查级 DICOM 头（GENERALSTUDY 血缘）：令牌守卫=被接管的
+         旧持有者写不进来；NULL 字段不覆盖既有值（追加轮只补不改，重跑幂等） -->
+    <update id="updateStudyMetadata">
+        update sync_job
+        set patient_id = COALESCE(#{study.patientId}, patient_id),
+            patient_name = COALESCE(#{study.patientName}, patient_name),
+            patient_birth_date = COALESCE(#{study.patientBirthDate}, patient_birth_date),
+            patient_sex = COALESCE(#{study.patientSex}, patient_sex),
+            patient_age = COALESCE(#{study.patientAge}, patient_age),
+            study_date = COALESCE(#{study.studyDate}, study_date),
+            study_time = COALESCE(#{study.studyTime}, study_time),
+            accession_number = COALESCE(#{study.accessionNumber}, accession_number),
+            referring_physicians_name = COALESCE(#{study.referringPhysiciansName}, referring_physicians_name),
+            study_description = COALESCE(#{study.studyDescription}, study_description),
+            study_id = COALESCE(#{study.studyId}, study_id)
+        where id = #{id}
+          and claim_token = #{claimToken}
+    </update>
+
+    <!-- ==================== 验证备注（v6 12 章，PR-V4）==================== -->
+
+    <!-- 验证失败备注：REGISTERED 守卫（任务已人工流转则 0 行不覆盖）；
+         仅列空或自家前缀才写（非自家备注在场=0 行礼让，与清除侧
+         clearVerifyRemarkIfPrefixed 的 LIKE 守卫对称——人工信息两侧都不碰）；
+         null-safe 不相等兜底防同备注写放大 -->
+    <update id="updateVerifyRemarkIfChanged">
+        update sync_job
+        set verify_remark = #{remark}
+        where id = #{id}
+          and state = #{expectedState}
+          and (verify_remark is null or verify_remark like concat(#{prefix}, '%'))
+          and not (verify_remark &lt;=&gt; #{remark})
+    </update>
+
+    <!-- 复核通过自愈：仅当现有备注带自家前缀时清除（防误清人工备注）。
+         state 守卫=只清 REGISTERED 行：自愈语义前提是"复核通过"，与
+         updateVerifyRemarkIfChanged 的 expectedState 守卫对称；行已流转
+         （如转 APPENDING）时前缀残留留给下轮复核或人工，不在流转后清 -->
+    <update id="clearVerifyRemarkIfPrefixed">
+        update sync_job
+        set verify_remark = null
+        where id = #{id}
+          and state = 'REGISTERED'
+          and verify_remark like concat(#{prefix}, '%')
+    </update>
+    <select id="selectClaimableForSource" resultType="com.ykys.dicomparser.domain.model.SyncJob">
+        select id, hospital_code, remote_study_root, source_id, canonical_job_id,
+               COALESCE(study_instance_uid, linked_study_uid) AS study_instance_uid, state,
+               stable_since, claim_token, claim_expires_at, message,
+               observe_count, ftp_failure_count, empty_observation_count, parse_failure_count,
+               source_missing_count, source_missing_fingerprint,
+               verify_remark,
+               patient_id, patient_name, patient_birth_date, patient_sex, patient_age,
+               study_date, study_time, accession_number, referring_physicians_name,
+               study_description, study_id,
+               first_seen_at, last_state_changed_at, registered_at
+        from sync_job
+        where source_id = #{sourceId} and state in
+        <foreach collection="states" item="item" open="(" separator="," close=")">
+            #{item}
+        </foreach>
+        <if test="hospitalCode != null">
+          and hospital_code = #{hospitalCode}
+        </if>
+          and (claim_expires_at is null or claim_expires_at &lt;= NOW(3))
+          and (next_eligible_at is null or next_eligible_at &lt;= NOW(3))
+        order by first_seen_at asc, id asc
+        limit #{limit}
+    </select>
+</mapper>

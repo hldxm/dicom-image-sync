@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ykys.dicomparser.mapper.SyncArtifactMapper">
+
+    <!-- 发现层只写 PENDING 事实：uk(job_id, remote_path) 撞键 no-op——
+         已在处置/已完成的行不被改写；mtime/size 变化不算新证据（pathReuse 观察计数）。
+         唯一例外=FAILED 复位（2026-09-10 部分发布预留）：同路径作为新证据重新
+         入账时坏文件回到 PENDING 重走下载，error_class 随之清空。现行可达形态=
+         源删除名工件同名回归（2026-09-23 审 F1）：REGISTERED 作业 diff 层识别
+         FAILED/SOURCE_VANISHED 的路径重现，经 changedStudies 载荷在此复位——
+         作业在途（APPENDING 等）的同名回归由下载轮 skipFailedArtifacts 复位；
+         追加窗口内清空重传的 EMPTY_SOURCE 复活全量 upsert 顺带复位。同路径
+         任意改投（F-03，解析类坏文件重传修正版）仍不进 diff 载荷，继续依赖
+         新路径语义走人工（§7.6）。ODKU 不改写 mtime/size（复位仅状态归位） -->
+    <insert id="upsertPendingFacts">
+        insert into sync_artifact
+            (job_id, remote_path, state, source_mtime, file_size)
+        values
+        <foreach collection="rows" item="row" separator=",">
+            (#{row.jobId}, #{row.remotePath}, 'PENDING', #{row.sourceMtime}, #{row.fileSize})
+        </foreach>
+        on duplicate key update
+            id = id,
+            state = if(state = 'FAILED', 'PENDING', state),
+            error_class = null
+    </insert>
+
+    <select id="selectByJobIds" resultType="com.ykys.dicomparser.domain.model.SyncArtifact">
+        select id, job_id, image_identity_id, remote_path, state, source_mtime, file_size,
+               sha256, final_path, error_class
+        from sync_artifact
+        where job_id in
+        <foreach collection="jobIds" item="item" open="(" separator="," close=")">
+            #{item}
+        </foreach>
+    </select>
+
+    <select id="countPending" resultType="int">
+        select count(*)
+        from sync_artifact a
+        where a.job_id = #{jobId}
+          and a.state = 'PENDING'
+          and a.final_path is null
+          and not exists (
+              select 1 from image360 i
+              where i.source_document_path = concat('/', #{remoteStudyRoot}, '/', a.remote_path)
+                  collate utf8mb4_general_ci
+          )
+    </select>
+
+    <!-- 混合批部分发布：解析类失败子集终局（state 列 DDL 预枚举 FAILED）。
+         只动 PENDING 行，error_class=失败 Kind 名；countPending 因 state 变化
+         不再计入——注册完成点不会被坏文件拖回 APPENDING 循环 -->
+    <update id="markFailed">
+        update sync_artifact
+        set state = 'FAILED', error_class = #{errorClass}
+        where job_id = #{jobId}
+          and state = 'PENDING'
+          and remote_path in
+        <foreach collection="remotePaths" item="item" open="(" separator="," close=")">
+            #{item}
+        </foreach>
+    </update>
+
+    <select id="findPendingDangling" resultType="java.lang.String">
+        select a.remote_path
+        from sync_artifact a
+        where a.job_id = #{jobId}
+          and a.state = 'PENDING'
+          and a.final_path is null
+          and not exists (
+              select 1 from image360 i
+              where i.source_document_path = concat('/', #{remoteStudyRoot}, '/', a.remote_path)
+                  collate utf8mb4_general_ci
+          )
+    </select>
+
+    <!-- 源删除名回归：同路径重现在源端时 FAILED+SOURCE_VANISHED 回 PENDING
+         （error_class 随之清空，重走下载）；解析类 FAILED 不在复位之列 -->
+    <update id="resetSourceVanished">
+        update sync_artifact
+        set state = 'PENDING', error_class = null
+        where job_id = #{jobId}
+          and state = 'FAILED'
+          and error_class = 'SOURCE_VANISHED'
+          and remote_path in
+        <foreach collection="remotePaths" item="item" open="(" separator="," close=")">
+            #{item}
+        </foreach>
+    </update>
+    <!-- 多源悬行计数（多源扫尾口径，无 image360 join）：PENDING 且无停放
+         落款（final_path 非空=字节已落盘停放，2026-10-14 停放循环修复批） -->
+    <select id="findUnpublished" resultType="java.lang.String">
+        select remote_path from sync_artifact
+        where job_id = #{jobId} and state = 'PENDING' and final_path is null
+    </select>
+
+    <insert id="backfillParkedPaths">
+        insert into sync_artifact
+            (job_id, remote_path, state, final_path)
+        values
+        <foreach collection="rows" item="row" separator=",">
+            (#{row.jobId}, #{row.remotePath}, 'PENDING', #{row.finalPath})
+        </foreach>
+        on duplicate key update
+            id = id,
+            final_path = values(final_path)
+    </insert>
+
+    <select id="existsParkedClaimByKey" resultType="boolean">
+        select exists(
+            select 1 from sync_parked_path_claim
+            where path_key = #{pathKey}
+              and released_at is null
+        )
+    </select>
+
+    <!-- 摘除停放落款（外审 R5 停放证据回查）：镜像文件缺失/长度不符的
+         停放行清 final_path 回无落款 PENDING——文件重回下载视图本轮重下
+         补齐（下载零容忍），失真落款不再伪装「已落盘」。守卫=state
+         PENDING 且落款在场；已被他途改写（终局/复位）的行不动 -->
+    <update id="clearParkedMarker">
+        update sync_artifact
+        set final_path = null
+        where job_id = #{jobId}
+          and state = 'PENDING'
+          and final_path is not null
+          and remote_path in
+        <foreach collection="remotePaths" item="item" open="(" separator="," close=")">
+            #{item}
+        </foreach>
+    </update>
+
+    <!-- ===== 停放路径认领（sync_parked_path_claim，v6h）===== -->
+
+    <!-- 停放落款时批量入册认领：调用侧先本语句、后 backfillParkedPaths
+         （先认领后落款——崩溃只产生多保护不产生漏保护）。ODKU 刷新成品
+         证据与归属（重停放＝同一对象重取证、软释放行就此复活），
+         path_key 主键幂等 -->
+    <insert id="upsertParkedClaims">
+        insert into sync_parked_path_claim
+            (path_key, final_path, job_id, remote_path, product_size, product_sha256)
+        values
+        <foreach collection="rows" item="row" separator=",">
+            (#{row.pathKey}, #{row.finalPath}, #{row.jobId}, #{row.remotePath},
+             #{row.productSize}, #{row.productSha256})
+        </foreach>
+        on duplicate key update
+            product_size = values(product_size),
+            product_sha256 = values(product_sha256),
+            released_at = null
+    </insert>
+
+    <select id="selectParkedClaimsByJob"
+            resultType="com.ykys.dicomparser.domain.model.ParkedPathClaim">
+        select job_id jobId, remote_path remotePath, final_path finalPath,
+               product_size productSize, product_sha256 productSha256
+        from sync_parked_path_claim
+        where job_id = #{jobId}
+          and released_at is null
+    </select>
+
+    <!-- 存量回填行受控补证：product_size 为 NULL 的认领在镜像在盘时以
+         在盘字节数记基线（发布链当时已校验内容；不再拿源快照字节数比对
+         归一化成品）。行缺失（理论不可达的不变量破口）按最小形状补插，
+         顺带把不变量修回来 -->
+    <insert id="upsertParkedClaimEvidence">
+        insert into sync_parked_path_claim
+            (path_key, final_path, job_id, remote_path, product_size)
+        values
+            (#{pathKey}, #{finalPath}, #{jobId}, #{remotePath}, #{productSize})
+        on duplicate key update
+            product_size = values(product_size)
+    </insert>
+
+    <!-- 摘除落款配套释放认领：镜像已失真（缺失/长度不符）的落款摘除后，
+         认领同步软释放（released_at 置位）——残骸吸收按无主判定放行删除、
+         文件重下补齐。生产账号无 DELETE 权限（契约测试钉死 artifact 面
+         禁物理 delete），释放走 UPDATE；再停放由 upsertParkedClaims 的
+         ODKU 复活。释放失败留下的陈旧认领只产生多保护（按真冲突保留），
+         安全向 -->
+    <update id="releaseParkedClaims">
+        update sync_parked_path_claim
+        set released_at = NOW(3)
+        where job_id = #{jobId}
+          and released_at is null
+          and path_key in
+        <foreach collection="pathKeys" item="item" open="(" separator="," close=")">
+            #{item}
+        </foreach>
+    </update>
+</mapper>

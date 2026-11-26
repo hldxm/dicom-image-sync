@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ykys.dicomparser.mapper.ScanCursorMapper">
+
+    <!-- 幂等建行：已存在则不动（no-op 触发 duplicate key 路径，不改任何列） -->
+    <insert id="ensureHospitalRowForSource">
+        insert into sync_scan_cursor (source_id, hospital_code, scan_mode)
+        values (#{sourceId}, #{hospitalCode}, #{scanMode})
+        on duplicate key update hospital_code = values(hospital_code)
+    </insert>
+
+    <select id="selectByHospitalForSource" resultType="com.ykys.dicomparser.domain.model.ScanCursor">
+        select id, hospital_code, scan_mode, watermark_path, watermark_mtime,
+               last_scan_at, last_success_at
+        from sync_scan_cursor
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+    </select>
+
+    <!-- 条件推进（严格大于）：乱序回退/相等 0 行，水位绝不后退（4.4）。
+         比较显式按二进制序（COLLATE utf8mb4_bin）：库表默认 unicode_ci 是
+         大小写折叠/Unicode 权重序，与过滤侧 Java compareTo 码点序口径分裂，
+         非纯 ASCII 目录名时两端判据可能不一致；显式 COLLATE 对齐 Java 判据 -->
+    <update id="advanceWatermarkForSource">
+        update sync_scan_cursor
+        set watermark_path = #{watermarkPath},
+            watermark_mtime = #{watermarkMtime}
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+          and (watermark_path is null
+               or #{watermarkPath} &gt; watermark_path COLLATE utf8mb4_bin)
+    </update>
+
+    <update id="markScanAttemptedForSource">
+        update sync_scan_cursor
+        set last_scan_at = NOW(3)
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+    </update>
+
+    <update id="markScanSuccessForSource">
+        update sync_scan_cursor
+        set last_scan_at = NOW(3),
+            last_success_at = NOW(3)
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+    </update>
+
+    <update id="updateScanModeForSource">
+        update sync_scan_cursor
+        set scan_mode = #{scanMode}
+        where hospital_code = #{hospitalCode} and source_id = #{sourceId}
+    </update>
+</mapper>

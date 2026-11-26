@@ -1,0 +1,96 @@
+# 凭据口径：仓库内只保留占位值（xxx_user / xxx_password / 文档保留地址段），
+# 实际环境一律以环境变量注入覆盖（SYNC_ORACLE_*/SYNC_360_*/FTP_*_*）；
+# 真实账号、密码、内网地址不要写回本文件
+spring:
+  datasource:
+    dynamic:
+      primary: master
+      datasource:
+        master:
+          url: jdbc:oracle:thin:@203.0.113.68:1521:ORCL
+          username: "${SYNC_ORACLE_USERNAME:xxx_user}"
+          password: "${SYNC_ORACLE_PASSWORD:xxx_password}"
+          driver-class-name: oracle.jdbc.OracleDriver
+        360:
+          url: jdbc:mysql://203.0.113.68:3307/360_db_bak?characterEncoding=utf-8&serverTimezone=GMT%2B8&useSSL=false
+          username: "${SYNC_360_USERNAME:root}"
+          password: "${SYNC_360_PASSWORD:xxx_password}"
+          driver-class-name: com.mysql.cj.jdbc.Driver
+
+
+mybatis:
+  mapper-locations: classpath:mapper/*Mapper.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+#--------------------log--------------------------------------------
+log:
+  path: logs
+  #日志输出字符编码(GBK/UTF-8)
+  console:
+    encode: UTF-8
+    #日志输出等级(DEBUG/INFO/WARN/ERROR)包括控制台和文件,生产环境使用INFO
+    print:
+      level: ERROR
+
+logging:
+  level:
+    com:
+      ykys:
+        dicomparser:
+          mapper: OFF
+    org:
+      apache:
+        ibatis: OFF
+      springframework:
+        boot:
+          autoconfigure: ERROR
+  config: classpath:logback-spring.xml
+
+# 以下两组目录键是冻结契约（FrozenFileLayout / RuntimeSafetyGuardConfiguration 按 key 读取）
+baseDirPath:
+  xxx3: /Users/xxx/data/dcm/xxx3/
+  xxx1: /Users/xxx/data/dcm/xxx1/
+  xxx2: /Users/xxx/data/dcm/xxx2/
+
+# 搬运的目标目录
+transportPath:
+  xxx3: /Users/xxx/data/dcm/xxx3/ImageData
+  xxx1: /Users/xxx/data/dcm/xxx1
+  xxx2: /Users/xxx/data/dcm/xxx2/image
+  xxx4: /Users/xxx/data/dcm/xxx4/
+  xxx5: /Users/xxx/data/dcm/xxx5/
+  xxx11: /Users/xxx/data/dcm/xxx11/
+
+sourceFileStorageId: 141
+
+ftp-config:
+  ftps:
+    - name: xxx1_ftp3
+      code: XXX1FTP_NEW
+      server: 198.51.100.233
+      port: 21
+      username: "${FTP_XXX1FTP_NEW_USERNAME:xxx_user}"
+      password: "${FTP_XXX1FTP_NEW_PASSWORD:xxx_password}"
+
+    - name: xxx3
+      code: XXX3FTP
+      server: 198.51.100.233
+      port: 21
+      username: "${FTP_XXX3FTP_USERNAME:xxx_user}"
+      password: "${FTP_XXX3FTP_PASSWORD:xxx_password}"
+
+    - name: xxx4
+      code: XXX4FTP
+      server: 198.51.100.233
+      port: 21
+      username: "${FTP_XXX4FTP_USERNAME:xxx_user}"
+      password: "${FTP_XXX4FTP_PASSWORD:xxx_password}"
+
+    - name: xxx11
+      code: xxx11
+      server: 192.0.2.21
+      port: 2121
+      username: "${FTP_XXX11_USERNAME:xxx_user}"
+      password: "${FTP_XXX11_PASSWORD:xxx_password}"
+      remotePath: /remote-root

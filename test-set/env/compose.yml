@@ -1,0 +1,47 @@
+services:
+  mysql360:
+    image: ${MYSQL_IMAGE:-mysql:8.0}
+    ports:
+      - "127.0.0.1:${MYSQL360_PORT:-33060}:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: localtest_360
+      MYSQL_USER: localtest
+      MYSQL_PASSWORD: ${LOCALTEST_MYSQL_PASSWORD}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+      - --log-bin-trust-function-creators=1
+    volumes:
+      - mysql360-data:/var/lib/mysql
+      - ./mysql/init/001_schema.sql:/docker-entrypoint-initdb.d/001-image360.sql:ro
+      - ../../main/ops/sql/ledger-schema-v6.sql:/docker-entrypoint-initdb.d/002-ledger.sql:ro
+      - ../../main/ops/sql/ledger-alter-v6g.sql:/docker-entrypoint-initdb.d/003-claims.sql:ro
+      - ../../main/ops/sql/ledger-alter-v6h.sql:/docker-entrypoint-initdb.d/004-parked-paths.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ulocaltest", "-p${LOCALTEST_MYSQL_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  oracle:
+    image: ${ORACLE_IMAGE:-gvenzl/oracle-xe:18-slim}
+    ports:
+      - "127.0.0.1:${ORACLE_PORT:-15210}:1521"
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD}
+      APP_USER: LOCALTEST
+      APP_USER_PASSWORD: ${LOCALTEST_ORACLE_PASSWORD}
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      - ./oracle/init:/container-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+
+volumes:
+  mysql360-data:
+  oracle-data:

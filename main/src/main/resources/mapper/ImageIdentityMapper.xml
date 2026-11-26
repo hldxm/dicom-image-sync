@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ykys.dicomparser.mapper.ImageIdentityMapper">
+    <sql id="columns">
+        id, hospital_code, image_key, study_uid, series_uid, sop_uid, patient_id,
+        canonical_job_id, sha256, file_size, final_path, record_series_uid,
+        source_document_path, ftp_code, storage_id, published
+    </sql>
+    <select id="find" resultType="com.ykys.dicomparser.domain.model.ImageIdentity">
+        select <include refid="columns"/> from sync_image_identity
+        where hospital_code = #{hospital} and image_key = #{key}
+    </select>
+    <select id="findSeries" resultType="com.ykys.dicomparser.domain.model.ImageIdentity">
+        select <include refid="columns"/> from sync_image_identity
+        where hospital_code = #{hospital} and series_uid = #{series}
+    </select>
+    <!-- 已建立的身份不随来源退役失效：存在性=该院是否继续走身份解析链（结果由调用方记忆） -->
+    <select id="existsForHospital" resultType="int">
+        select exists(select 1 from sync_image_identity where hospital_code = #{hospital})
+    </select>
+    <select id="findFinalPath" resultType="com.ykys.dicomparser.domain.model.ImageIdentity">
+        select <include refid="columns"/> from sync_image_identity where final_path = #{path}
+    </select>
+    <!-- Reservation pins the chosen formal path through crashes. It is not completion evidence. -->
+    <insert id="reserve" useGeneratedKeys="true" keyProperty="id">
+        insert into sync_image_identity
+          (hospital_code, image_key, study_uid, series_uid, sop_uid, patient_id,
+           canonical_job_id, sha256, file_size, final_path, record_series_uid,
+           source_document_path, ftp_code, storage_id, published)
+        values (#{hospitalCode}, #{imageKey}, #{studyUid}, #{seriesUid}, #{sopUid}, #{patientId},
+           #{canonicalJobId}, #{sha256}, #{fileSize}, #{finalPath}, #{recordSeriesUid},
+           #{sourceDocumentPath}, #{ftpCode}, #{storageId}, 0)
+    </insert>
+    <update id="markPublished">
+        update sync_image_identity set published = 1 where id = #{id}
+    </update>
+    <select id="findStudyOwner" resultType="com.ykys.dicomparser.domain.model.SyncJob">
+        select id, hospital_code, source_id, remote_study_root, study_instance_uid, state, patient_id, study_date
+        from sync_job where hospital_code = #{hospital} and study_instance_uid = #{study}
+    </select>
+    <!-- 共享 Study 归因（发布链 verifyNoExtraSuccessRows 与接管链跨目录门禁同源）：
+         已绑主目录（study_instance_uid）＋已 link 兄弟目录（linked_study_uid 且
+         canonical_job_id 已落）——同院同源过滤在 Java 侧（source_id 可空） -->
+    <select id="findStudyDirectories" resultType="com.ykys.dicomparser.domain.model.SyncJob">
+        select id, hospital_code, source_id, remote_study_root,
+               COALESCE(study_instance_uid, linked_study_uid) AS study_instance_uid, state
+        from sync_job
+        where hospital_code = #{hospital}
+          and (study_instance_uid = #{study}
+               or (linked_study_uid = #{study} and canonical_job_id is not null))
+    </select>
+    <update id="linkStudy">
+        update sync_job set canonical_job_id = #{canonicalId}, linked_study_uid = #{study}
+        where id = #{jobId} and claim_token = #{token} and study_instance_uid is null
+          and (linked_study_uid is null or linked_study_uid = #{study})
+          and (canonical_job_id is null or canonical_job_id = #{canonicalId})
+    </update>
+    <!-- Invoked in the image360 publication transaction, before the job claim is released. -->
+    <!-- Freeze the bytes that ID-window accounting may already have counted while PENDING.
+         Retries must not replace these bytes with the later source fingerprint size. -->
+    <insert id="recordReuseBytes">
+        insert into sync_artifact_reuse (artifact_id, hospital_code, original_size)
+        select id, #{hospital}, coalesce(file_size, 0) from sync_artifact
+        where job_id = #{jobId} and remote_path = #{path}
+        on duplicate key update artifact_id = values(artifact_id)
+    </insert>
+    <insert id="markReplica">
+        insert into sync_artifact
+            (job_id, remote_path, source_mtime, file_size, image_identity_id, sha256, final_path, state)
+        values (#{jobId}, #{path}, #{sourceMtime}, #{sourceSize}, #{identity.id},
+            #{identity.sha256}, #{identity.finalPath},
+            <choose><when test="reused">'REUSED'</when><otherwise>'PUBLISHED'</otherwise></choose>)
+        on duplicate key update image_identity_id = values(image_identity_id),
+            sha256 = values(sha256), final_path = values(final_path), state = values(state), error_class = null,
+            source_mtime = values(source_mtime), file_size = values(file_size)
+    </insert>
+    <select id="findVerifiedReplicas" resultType="com.ykys.dicomparser.domain.model.VerifiedFileReplica">
+        select a.remote_path, a.file_size, a.source_mtime, i.final_path, i.sha256
+        from sync_artifact a join sync_image_identity i on i.id = a.image_identity_id
+        where a.job_id = #{jobId} and a.state in ('PUBLISHED', 'REUSED') and i.published = 1
+    </select>
+    <select id="findStudyFile" resultType="com.ykys.dicomparser.domain.model.ImageIdentity">
+        select <include refid="columns"/> from sync_image_identity
+        where hospital_code = #{hospital} and study_uid = #{study} and final_path = #{path} and published = 1
+    </select>
+</mapper>

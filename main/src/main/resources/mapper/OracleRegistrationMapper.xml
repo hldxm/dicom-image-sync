@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ykys.dicomparser.mapper.OracleRegistrationMapper">
+
+    <!-- 显式列清单 + resultMap（Oracle 列名无下划线，驼峰映射不生效）；
+         列集覆盖注册事务一致性核对所需字段，不含 STATUS 过滤（7.4/8.5） -->
+
+    <resultMap id="StudyMap" type="com.ykys.dicomparser.entity.Study">
+        <id column="COMMONSTUDYID" property="commonStudyId" jdbcType="NUMERIC"/>
+        <result column="HOSPITALID" property="hospitalId" jdbcType="NUMERIC"/>
+        <result column="PATIENTID" property="patientId" jdbcType="VARCHAR"/>
+        <result column="STUDYINSTANCEUID" property="studyInstanceUid" jdbcType="VARCHAR"/>
+        <result column="STUDYTIME" property="studyTime" jdbcType="VARCHAR"/>
+        <result column="COMMENTS" property="comments" jdbcType="VARCHAR"/>
+    </resultMap>
+
+    <resultMap id="SeriesMap" type="com.ykys.dicomparser.entity.Series">
+        <id column="COMMONSERIESID" property="commonSeriesId" jdbcType="NUMERIC"/>
+        <result column="COMMONSTUDYID" property="commonStudyId" jdbcType="NUMERIC"/>
+        <result column="STUDYINSTANCEUID" property="studyInstanceUid" jdbcType="VARCHAR"/>
+        <result column="SERIESINSTANCEUID" property="seriesInstanceUid" jdbcType="VARCHAR"/>
+        <result column="MODALITY" property="modality" jdbcType="VARCHAR"/>
+    </resultMap>
+
+    <resultMap id="ImageMap" type="com.ykys.dicomparser.entity.Image">
+        <id column="COMMONIMAGEID" property="commonImageId" jdbcType="NUMERIC"/>
+        <result column="COMMONSERIESID" property="commonSeriesId" jdbcType="NUMERIC"/>
+        <result column="SERIESINSTANCEUID" property="seriesInstanceUid" jdbcType="VARCHAR"/>
+        <result column="SOPINSTANCEUID" property="sopInstanceUid" jdbcType="VARCHAR"/>
+        <result column="STORAGEID" property="storageId" jdbcType="NUMERIC"/>
+        <result column="DOCUMENTPATH" property="documentPath" jdbcType="VARCHAR"/>
+        <result column="DOCUMENTNAME" property="documentName" jdbcType="VARCHAR"/>
+    </resultMap>
+
+    <select id="selectStudiesByInstanceUid" resultMap="StudyMap">
+        select COMMONSTUDYID, HOSPITALID, PATIENTID, STUDYINSTANCEUID, STUDYTIME, COMMENTS
+        from GENERALSTUDY
+        where STUDYINSTANCEUID = #{studyInstanceUid}
+    </select>
+
+    <!-- 批量 Study 反查（写侧转化批）：ensureStudy 双键空间（文件真值 ∪ 变换值）
+         一次往返；IN 分批 500 由仓储实现负责；归组裁决由事务内核做 -->
+    <select id="selectStudiesByInstanceUids" resultMap="StudyMap">
+        select COMMONSTUDYID, HOSPITALID, PATIENTID, STUDYINSTANCEUID, STUDYTIME, COMMENTS
+        from GENERALSTUDY
+        where STUDYINSTANCEUID in
+        <foreach collection="list" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+    </select>
+
+    <select id="selectSeriesByInstanceUid" resultMap="SeriesMap">
+        select COMMONSERIESID, COMMONSTUDYID, STUDYINSTANCEUID, SERIESINSTANCEUID, MODALITY
+        from GENERALSERIES
+        where SERIESINSTANCEUID = #{seriesInstanceUid}
+    </select>
+
+    <!-- 故意不过滤 STATUS：旧查重只看 STATUS=1 会把已存在记录误判为不存在（7.4） -->
+    <select id="selectImagesBySopInstanceUid" resultMap="ImageMap">
+        select COMMONIMAGEID, COMMONSERIESID, SERIESINSTANCEUID, SOPINSTANCEUID,
+               STORAGEID, DOCUMENTPATH, DOCUMENTNAME
+        from GENERALIMAGE
+        where SOPINSTANCEUID = #{sopInstanceUid}
+    </select>
+
+    <!-- PR-8 可见性验证（12 章）：按序列核对影像行集；同样无 STATUS 过滤（8.5） -->
+    <select id="selectImagesBySeriesInstanceUid" resultMap="ImageMap">
+        select COMMONIMAGEID, COMMONSERIESID, SERIESINSTANCEUID, SOPINSTANCEUID,
+               STORAGEID, DOCUMENTPATH, DOCUMENTNAME
+        from GENERALIMAGE
+        where SERIESINSTANCEUID = #{seriesInstanceUid}
+    </select>
+
+    <!-- ============ L2 批量化（2026-09-23 注册提速批）：500 图检查往返 1533→~12 ============ -->
+
+    <!-- 批量 Series 反查：锚定前置+ensureSeries 共用一次往返；IN 分批 500 由仓储实现
+         负责（Oracle IN 上限 1000）；同 UID 多行按 uid 分组后由事务核对面不变 -->
+    <select id="selectSeriesByInstanceUids" resultMap="SeriesMap">
+        select COMMONSERIESID, COMMONSTUDYID, STUDYINSTANCEUID, SERIESINSTANCEUID, MODALITY
+        from GENERALSERIES
+        where SERIESINSTANCEUID in
+        <foreach collection="list" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+    </select>
+
+    <!-- 批量 SOP 反查：ensureImages 一次取全计划 SOP 既有行；同口径无 STATUS 过滤 -->
+    <select id="selectImagesBySopInstanceUids" resultMap="ImageMap">
+        select COMMONIMAGEID, COMMONSERIESID, SERIESINSTANCEUID, SOPINSTANCEUID,
+               STORAGEID, DOCUMENTPATH, DOCUMENTNAME
+        from GENERALIMAGE
+        where SOPINSTANCEUID in
+        <foreach collection="list" item="sop" open="(" separator="," close=")">#{sop}</foreach>
+    </select>
+
+    <!-- 序列预取：替代逐行 selectKey 的 N 次往返（注意 &lt;= 转义——裸 < 在 XML 非法） -->
+    <select id="selectNextImageIds" resultType="int">
+        select GENERALIMAGE_SEQ.NEXTVAL from DUAL connect by level &lt;= #{count}
+    </select>
+
+    <!-- 批量插入：INSERT ALL 单语句单往返（Oracle JDBC 不支持分号多语句；
+         ExecutorType.BATCH 独立 SqlSession 破坏 Spring 事务边界，故不用）。
+         列集与 ImageMapper.save() 29 列逐字一致（契约测试钉住单一来源）；
+         commonImageId 已由 selectNextImageIds 预填（INSERT ALL 无 selectKey）；
+         每批 ≤100 由仓储实现分批 -->
+    <insert id="insertImages">
+        insert all
+        <foreach collection="list" item="img">
+            into GENERALIMAGE (COMMONIMAGEID, COMMONSERIESID, SERIESINSTANCEUID, INSTANCENUMBER, SOPINSTANCEUID,
+                               PATIENTORIENTATION, IMAGETYPE, INSTANCECREATIONDATE, INSTANCECREATIONTIME, ACQUISITIONNUMBER,
+                               ACQUISITIONDATETIME, IMAGECOMMENTS, STORAGEID, DOCUMENTPATH, DOCUMENTNAME, IMAGEPOSITION,
+                               RECEIVETIME, MODALITY, SOPCLASSUID, IMAGEHEIGHT, IMAGEWIDTH, BITSALLOCATED, BITSSTORED,
+                               COMMENTS, LASTSTATUSCHANGEDATE, FILEMD5, IMAGEORIENTATION, ACQUISITIONDATE, ACQUISITIONTIME)
+            values (#{img.commonImageId,jdbcType=NUMERIC}, #{img.commonSeriesId,jdbcType=NUMERIC}, #{img.seriesInstanceUid,jdbcType=VARCHAR}, #{img.instanceNumber,jdbcType=NUMERIC}, #{img.sopInstanceUid,jdbcType=VARCHAR},
+                    #{img.patientOrientation,jdbcType=VARCHAR}, #{img.imageType,jdbcType=VARCHAR}, #{img.instanceCreationDate,jdbcType=DATE}, #{img.instanceCreationTime,jdbcType=VARCHAR}, #{img.acquisitionNumber,jdbcType=VARCHAR},
+                    #{img.acquisitionDatetime,jdbcType=VARCHAR}, #{img.imageComments,jdbcType=VARCHAR}, #{img.storageId,jdbcType=NUMERIC}, #{img.documentPath,jdbcType=VARCHAR}, #{img.documentName,jdbcType=VARCHAR}, #{img.imagePosition,jdbcType=VARCHAR},
+                    #{img.receiveTime,jdbcType=DATE}, #{img.modality,jdbcType=VARCHAR}, #{img.sopClassUid,jdbcType=VARCHAR}, #{img.imageHeight,jdbcType=NUMERIC}, #{img.imageWidth,jdbcType=NUMERIC}, #{img.bitsAllocated,jdbcType=NUMERIC}, #{img.bitsStored,jdbcType=NUMERIC},
+                    #{img.comments,jdbcType=VARCHAR}, #{img.lastStatusChangeDate,jdbcType=DATE}, #{img.fileMd5,jdbcType=VARCHAR}, #{img.imageOrientation,jdbcType=VARCHAR}, #{img.acquisitionDate,jdbcType=DATE}, #{img.acquisitionTime,jdbcType=VARCHAR})
+        </foreach>
+        select 1 from DUAL
+    </insert>
+</mapper>

@@ -1,0 +1,281 @@
+# dicom-image-sync v6 本地黑盒测试配置——E 族发现层专用段（profiles/discovery-local.yml）。
+# 与 defaults-local.yml 的差异只有三处：
+#   1. sync.discovery 打开（2s 一轮扫描）；
+#   2. ftp-config.ftps 按院拆成 10 个端点（同机同端口同账号，remote-path=/<院码>），
+#      下载侧与发现侧共用 profile.discovery.ftp-code，因此按院端点同时隔离两段路径；
+#   3. 逐院 discovery.study-dir-depth=3（cases/<caseId>/study-N 相对院端点根）。
+# 路径约束：BatchSnapshotService 扫描端点根+remote_study_root（不再拼发现根），
+# 因此发现根必须保持为空（=端点根），按院隔离只能靠端点 remote-path 承担。
+# xxx2 不在 E 族轮换内（image1/image2 双前缀与按院深度模型冲突，见 README §3）。
+spring:
+  datasource:
+    dynamic:
+      primary: master
+      datasource:
+        master:
+          url: jdbc:oracle:thin:@//127.0.0.1:${LOCALTEST_ORACLE_PORT:15210}/XEPDB1
+          username: LOCALTEST
+          password: ${LOCALTEST_ORACLE_PASSWORD:}
+          driver-class-name: oracle.jdbc.OracleDriver
+        360:
+          url: jdbc:mysql://127.0.0.1:${LOCALTEST_MYSQL360_PORT:33060}/localtest_360?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+          username: localtest
+          password: ${LOCALTEST_MYSQL_PASSWORD:}
+          driver-class-name: com.mysql.cj.jdbc.Driver
+
+mybatis:
+  mapper-locations: classpath:mapper/*Mapper.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+logging:
+  level:
+    root: INFO
+
+ftp-config:
+  ftps:
+    - name: localtest-xxx3
+      code: LOCALFTP_XXX3
+      server: 127.0.0.1
+      port: ${LOCALTEST_FTP_PORT:21210}
+      username: localtest
+      password: ${LOCALTEST_FTP_PASSWORD:}
+      remote-path: /xxx3
+    - name: localtest-xxx1
+      code: LOCALFTP_XXX1
+      server: 127.0.0.1
+      port: ${LOCALTEST_FTP_PORT:21210}
+      username: localtest
+      password: ${LOCALTEST_FTP_PASSWORD:}
+      remote-path: /xxx1
+    - name: localtest-xxx2
+      code: LOCALFTP_XXX2
+      server: 127.0.0.1
+      port: ${LOCALTEST_FTP_PORT:21210}
+      username: localtest
+      password: ${LOCALTEST_FTP_PASSWORD:}
+      remote-path: /xxx2
+    - name: localtest-xxx4
+      code: LOCALFTP_XXX4
+      server: 127.0.0.1
+      port: ${LOCALTEST_FTP_PORT:21210}
+      username: localtest
+      password: ${LOCALTEST_FTP_PASSWORD:}
+      remote-path: /xxx4
+    - name: localtest-xxx5
+      code: LOCALFTP_XXX5
+      server: 127.0.0.1
+      port: ${LOCALTEST_FTP_PORT:21210}
+      username: localtest
+      password: ${LOCALTEST_FTP_PASSWORD:}
+      remote-path: /xxx5
+    - name: localtest-xxx6
+      code: LOCALFTP_XXX6
+      server: 127.0.0.1
+      port: ${LOCALTEST_FTP_PORT:21210}
+      username: localtest
+      password: ${LOCALTEST_FTP_PASSWORD:}
+      remote-path: /xxx6
+    - name: localtest-xxx7
+      code: LOCALFTP_XXX7
+      server: 127.0.0.1
+      port: ${LOCALTEST_FTP_PORT:21210}
+      username: localtest
+      password: ${LOCALTEST_FTP_PASSWORD:}
+      remote-path: /xxx7
+    - name: localtest-xxx8
+      code: LOCALFTP_XXX8
+      server: 127.0.0.1
+      port: ${LOCALTEST_FTP_PORT:21210}
+      username: localtest
+      password: ${LOCALTEST_FTP_PASSWORD:}
+      remote-path: /xxx8
+    - name: localtest-xxx9
+      code: LOCALFTP_XXX9
+      server: 127.0.0.1
+      port: ${LOCALTEST_FTP_PORT:21210}
+      username: localtest
+      password: ${LOCALTEST_FTP_PASSWORD:}
+      remote-path: /xxx9
+    - name: localtest-xxx10
+      code: LOCALFTP_XXX10
+      server: 127.0.0.1
+      port: ${LOCALTEST_FTP_PORT:21210}
+      username: localtest
+      password: ${LOCALTEST_FTP_PASSWORD:}
+      remote-path: /xxx10
+
+sync:
+  environment: localtest
+  allow-production: false
+  e2e: false
+  # 排空门禁（E06 用例）：标记文件存在即停止领取新任务；缺省不存在 = 不排空。
+  drain:
+    marker-file: "${LOCALTEST_WORK_ROOT}/drain-marker"
+  discovery:
+    enabled: true
+    scheduler-enabled: true
+    scheduler-cron: "*/2 * * * * ?"
+    ledger-page-size: 200
+    anchor-batch-size: 500
+    # ---- v6.1 分块扫描旋钮（测试集适配指导-V6.1 §2.2/§2.3）----
+    # guard=1：恢复秒级重扫节奏（缺省 600s 守卫会让用例内二次发现族
+    # 机制性走不到发现——B11/A10/E03/D04-D06 等）；<=0 回落 600 无关闭通道。
+    chunk-retry-guard-seconds: 1
+    # reconcile=0：每轮和解（已扫块可再入选；缺省 7 天窗内不再扫）。
+    reconcile-window-days: 0
+    # v6.1 双键（jar 侧 edc744b）：cases 层目录名不含年份数字，吃的是
+    # LONG 槽位（缺省 14400s=4h）——只配短键不够，两个都配 1s 才能让
+    # 每例新建的 cases/<caseId> 目录秒级进入块枚举视野。
+    enumeration-short-ttl-seconds: 1
+    enumeration-long-ttl-seconds: 1
+  filesystem:
+    staging-directory-name: .sync-staging
+    high-watermark-percent: 85
+    staging-retention-hours: 1
+    staging-cleanup-interval-ms: 5000
+    staging-cleanup-initial-delay-ms: 1000
+    no-replace:
+      strategy: hard-link
+  safety-guard:
+    enabled: true
+  roles:
+    download:
+      enabled: true
+      hospitals: [xxx3, xxx1, xxx2, xxx4, xxx5, xxx6, xxx7, xxx8, xxx9, xxx10]
+    registration:
+      enabled: true
+      hospitals: [xxx3, xxx1, xxx2, xxx4, xxx5, xxx6, xxx7, xxx8, xxx9, xxx10]
+  verification:
+    enabled: true
+    # 与 defaults-local.yml 同口径：5s 一轮 REGISTERED 抽样复核。
+    scheduler-enabled: true
+    scheduler-cron: "*/5 * * * * ?"
+    recheck-window-hours: 24
+    sample-limit: 20
+  scheduler:
+    download-cron: "*/1 * * * * ?"
+    registration-cron: "*/1 * * * * ?"
+  retry:
+    claim-lease: "3s"
+    deterministic-failure-initial-backoff: "2s"
+    deterministic-failure-max-backoff: "8s"
+    deterministic-failure-alert-after: 3
+    empty-source-confirmations: 3
+    empty-source-confirmation-min-span: "8s"
+    ftp-outage-confirmations: 3
+    ftp-outage-confirmation-min-span: "8s"
+  hospitals:
+    xxx3: &hospital-defaults
+      domain-id: "1.3.6.1.4.1.10000.001.001.1.3"
+      oracle-hospital-id: 1
+      final-root: "${LOCALTEST_FINAL_ROOT}/xxx3"
+      trusted-modified-time: true
+      business-zone: "Asia/Shanghai"
+      source-quiescence-window: "2s"
+      quiet-window: "1s"
+      empty-source-wait-window: "1s"
+      source-unstable-alert-window: "12s"
+      ftp-outage-window: "8s"
+      batch-limit: 100
+      max-concurrent-exams: 8
+      storage-id: 6
+      adapter: "xxx3"
+      discovery: &discovery-defaults
+        ftp-code: LOCALFTP_XXX3
+        scan-mode: FULL
+        study-dir-depth: 3
+        scan-concurrency: 1
+        # v6.1 块=发现根下第 2 层目录（cases/<caseId>）：每个 case 目录
+        # 独立块，用例间天然块隔离，跨用例守卫残留几乎无害（指导 §2.3；
+        # xxx2 不进 E 族轮换不受影响；硬约束 <= study-dir-depth=3 合规）。
+        chunk-depth: 2
+    xxx1:
+      <<: *hospital-defaults
+      domain-id: "1.3.6.1.4.1.10000.001.001.1.1"
+      oracle-hospital-id: 2
+      final-root: "${LOCALTEST_FINAL_ROOT}/xxx1"
+      adapter: "xxx1"
+      discovery:
+        <<: *discovery-defaults
+        ftp-code: LOCALFTP_XXX1
+    xxx2:
+      <<: *hospital-defaults
+      domain-id: "1.3.6.1.4.1.10000.001.001.1.2"
+      oracle-hospital-id: 3
+      final-root: "${LOCALTEST_FINAL_ROOT}/xxx2"
+      adapter: "xxx2"
+      discovery:
+        <<: *discovery-defaults
+        ftp-code: LOCALFTP_XXX2
+        # 发现段深度覆盖：xxx2 不进 E 族轮换，专供钉院族 E10 深树形
+        # （CC/2026/13/检查，检查根在端点根下第 4 层）与 E12（CC/cases/
+        # <id>/study-N，审核批 1 §2.2/§四；jar 启动契约拒未知医院码，
+        # 端点根子目录形态由深度 4 承担）。
+        study-dir-depth: 4
+    xxx4:
+      <<: *hospital-defaults
+      domain-id: "1.3.6.1.4.1.10000.001.001.1.4"
+      oracle-hospital-id: 4
+      final-root: "${LOCALTEST_FINAL_ROOT}/xxx4"
+      adapter: "xxx4"
+      discovery:
+        <<: *discovery-defaults
+        ftp-code: LOCALFTP_XXX4
+    xxx5:
+      <<: *hospital-defaults
+      domain-id: "1.3.6.1.4.1.10000.001.001.1.5"
+      oracle-hospital-id: 5
+      final-root: "${LOCALTEST_FINAL_ROOT}/xxx5"
+      adapter: "xxx5"
+      discovery:
+        <<: *discovery-defaults
+        ftp-code: LOCALFTP_XXX5
+    xxx6:
+      <<: *hospital-defaults
+      domain-id: "1.3.6.1.4.1.10000.001.001.1.6"
+      oracle-hospital-id: 6
+      final-root: "${LOCALTEST_FINAL_ROOT}/xxx11"
+      database-path-anchor: xxx11
+      adapter: "xxx11"
+      discovery:
+        <<: *discovery-defaults
+        ftp-code: LOCALFTP_XXX6
+    xxx7:
+      <<: *hospital-defaults
+      domain-id: "1.3.6.1.4.1.10000.001.001.1.7"
+      oracle-hospital-id: 7
+      final-root: "${LOCALTEST_FINAL_ROOT}/xxx11"
+      database-path-anchor: xxx11
+      adapter: "xxx11"
+      discovery:
+        <<: *discovery-defaults
+        ftp-code: LOCALFTP_XXX7
+    xxx8:
+      <<: *hospital-defaults
+      domain-id: "1.3.6.1.4.1.10000.001.001.1.8"
+      oracle-hospital-id: 8
+      final-root: "${LOCALTEST_FINAL_ROOT}/xxx11"
+      database-path-anchor: xxx11
+      adapter: "xxx11"
+      discovery:
+        <<: *discovery-defaults
+        ftp-code: LOCALFTP_XXX8
+    xxx9:
+      <<: *hospital-defaults
+      domain-id: "1.3.6.1.4.1.10000.001.001.1.9"
+      oracle-hospital-id: 9
+      final-root: "${LOCALTEST_FINAL_ROOT}/xxx9"
+      adapter: "xxx9"
+      discovery:
+        <<: *discovery-defaults
+        ftp-code: LOCALFTP_XXX9
+    xxx10:
+      <<: *hospital-defaults
+      domain-id: "1.3.6.1.4.1.10000.001.001.1.10"
+      oracle-hospital-id: 10
+      final-root: "${LOCALTEST_FINAL_ROOT}/xxx10"
+      adapter: "xxx10"
+      discovery:
+        <<: *discovery-defaults
+        ftp-code: LOCALFTP_XXX10

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ykys.dicomparser.mapper.SyncUkClaimMapper">
+
+    <!-- 认领事实只增：uk(job_id, sop_instance_uid) 撞键 no-op——复活重走/
+         重试再认领同一文件不产生重复行；源端重新发现复位的对象是
+         sync_artifact（ODKU 回 PENDING），认领行保留为历史审计 -->
+    <insert id="insertClaims">
+        insert into sync_uk_claim
+            (job_id, document_path, sop_instance_uid, opponent_ref)
+        values
+        <foreach collection="rows" item="row" separator=",">
+            (#{row.jobId}, #{row.documentPath}, #{row.sopInstanceUid}, #{row.opponentRef})
+        </foreach>
+        on duplicate key update id = id
+    </insert>
+
+    <select id="selectByJob" resultType="com.ykys.dicomparser.domain.model.UkClaimRecord">
+        select job_id, document_path, sop_instance_uid, opponent_ref
+        from sync_uk_claim
+        where job_id = #{jobId}
+    </select>
+</mapper>
