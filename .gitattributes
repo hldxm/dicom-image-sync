@@ -1,0 +1,2 @@
+monitor/ops/deploy/*.sh text eol=lf
+monitor/ops/deploy/monitor.env.example text eol=lf

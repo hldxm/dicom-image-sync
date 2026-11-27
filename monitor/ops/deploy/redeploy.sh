@@ -4,13 +4,20 @@
 cd "$(dirname "$0")" || exit 1
 OLD=$(ss -tlnp 2>/dev/null | grep ':18090 ' | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
 if [ -n "$OLD" ]; then
-  kill "$OLD"
+  # Only stop the process launched by start.sh from this deployment directory.
+  if [ "$(readlink "/proc/$OLD/cwd")" != "$(pwd -P)" ] ||
+     ! tr '\000' '\n' < "/proc/$OLD/cmdline" |
+       awk 'prev == "-jar" && $0 == "sync-monitor.jar" { found=1 } { prev=$0 } END { exit !found }'; then
+    echo "18090 已被其他进程占用，请核对服务目录和启动参数。" >&2
+    exit 1
+  fi
+  kill "$OLD" || exit 1
   for i in 1 2 3 4 5; do
     ss -tlnp 2>/dev/null | grep -q ':18090 ' || break
     sleep 1
   done
 fi
-sh start.sh
+sh start.sh || exit 1
 # live 首启要连双数据源并建表，比 mock 慢；短睡眠冒烟会虚报 000
 sleep 15
 # 冒烟是发布门禁：失败要非零退出，不能只打印状态码。

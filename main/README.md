@@ -6,8 +6,7 @@
 > 本工程在生产旧链路的基础上按 **v6 解耦版方案**重建：FTP 直扫发现 + MySQL 自有台账驱动，
 > 旧任务链与介质三表（`hdsd00_05_02` + DWD 两表）退役，旧链路仅保留为回滚通道。
 >
-> **脱敏说明**：仓库内的医院编码与名称（`xxx1`…、`医院1`…）、账号密码（`xxx_user` / `xxx_password`）、
-> 主机地址（RFC 5737 文档保留地址段）与机构 OID 均为占位值，不对应任何真实环境。
+> **脱敏说明**：服务模板使用示例机构、示例端点和占位凭据。测试集连接本地回环地址并生成合成影像。
 
 仓库里另有两个平级目录：`monitor/`（只读监控平台）和 `test-set/`（针对本工程产物的黑盒测试集）。
 
@@ -42,7 +41,7 @@ AvailabilityVerificationService：注册后立即异步验证 + VerificationSche
 
 | 表 | 库 | 角色 |
 |---|---|---|
-| `sync_job` / `sync_series` / `sync_artifact` / `sync_event` / `sync_scan_cursor` | 360 MySQL | **自有台账**（DDL 见 `ops/sql/ledger-schema-v6.sql`；PR-V4 起增量见 `ledger-alter-v4a.sql`） |
+| `sync_job`、`sync_series`、`sync_artifact`、`sync_event`、扫描游标与分块表 | 360 MySQL | 任务状态、文件处置记录与扫描进度。逻辑影像身份、副本复用及认领表的建表顺序见 [数据库与部署](ops/multi-source-ftp.md#数据库与部署) |
 | `image360` | 360 MySQL | 冻结契约（写入口径与旧链路一致） |
 | `GENERALSTUDY` / `GENERALSERIES` / `GENERALIMAGE` | Oracle | 冻结契约（注册目标） |
 | `hdsd00_05_02` + DWD 两表 | 360/DWD | **退役不删**：仅供回滚通道与审计，新链路不读写 |
@@ -89,7 +88,6 @@ mvn clean test      # 全量单测（dev 库门控契约测试自动 skip）
 监控端的构建步骤见 [监控平台](../monitor/README.md)。通过本地 FTP 和数据库验证 JAR，见 [黑盒测试](../test-set/README.md)。
 
 仓库内的 `application.yml` 为配置模板。本地运行请使用测试集的回环配置。
-
 
 切换水印工具通过 `sync.cutover.watermark.enabled=true` 启动，生成 JSON+sha256
 附件后进程退出。

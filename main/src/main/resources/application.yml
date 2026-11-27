@@ -26,12 +26,8 @@ mybatis:
 #--------------------log--------------------------------------------
 log:
   path: logs
-  #日志输出字符编码(GBK/UTF-8)
-  console:
-    encode: UTF-8
-    #日志输出等级(DEBUG/INFO/WARN/ERROR)包括控制台和文件,生产环境使用INFO
-    print:
-      level: ERROR
+  print:
+    level: INFO
 
 logging:
   level:

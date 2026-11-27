@@ -14,16 +14,31 @@ if [ ! -f monitor.env ]; then
 fi
 . ./monitor.env
 printf "MySQL root 密码: "
-stty -echo
-read ROOT_PW
-stty echo
+if [ -t 0 ]; then
+  trap 'stty echo' EXIT
+  stty -echo
+fi
+IFS= read -r ROOT_PW || exit 1
+if [ -t 0 ]; then
+  stty echo
+  trap - EXIT
+fi
 echo
-MYSQL_PWD="$ROOT_PW" mysql -h127.0.0.1 -P3306 -uroot <<SQL
+# Quote the password once for the SQL mode used by this session.
+: "${SYNC_MONITOR_MON_PASSWORD:?monitor.env must set SYNC_MONITOR_MON_PASSWORD}"
+password_literal=$(
+  printf "'"
+  printf '%s' "$SYNC_MONITOR_MON_PASSWORD" | sed "s/'/''/g"
+  printf "'"
+)
+MYSQL_PWD="$ROOT_PW" mysql --binary-mode -h127.0.0.1 -P3306 -uroot <<SQL
+SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES';
 CREATE DATABASE IF NOT EXISTS sync_monitor DEFAULT CHARSET utf8mb4;
-CREATE USER IF NOT EXISTS 'sync_monitor'@'127.0.0.1' IDENTIFIED BY '${SYNC_MONITOR_MON_PASSWORD}';
-ALTER USER 'sync_monitor'@'127.0.0.1' IDENTIFIED BY '${SYNC_MONITOR_MON_PASSWORD}';
+CREATE USER IF NOT EXISTS 'sync_monitor'@'127.0.0.1' IDENTIFIED BY $password_literal;
+ALTER USER 'sync_monitor'@'127.0.0.1' IDENTIFIED BY $password_literal;
 GRANT SELECT ON 360_db.sync_job         TO 'sync_monitor'@'127.0.0.1';
 GRANT SELECT ON 360_db.sync_artifact    TO 'sync_monitor'@'127.0.0.1';
+GRANT SELECT ON 360_db.sync_artifact_reuse TO 'sync_monitor'@'127.0.0.1';
 GRANT SELECT ON 360_db.sync_series      TO 'sync_monitor'@'127.0.0.1';
 GRANT SELECT ON 360_db.sync_event       TO 'sync_monitor'@'127.0.0.1';
 GRANT SELECT ON 360_db.sync_scan_cursor TO 'sync_monitor'@'127.0.0.1';

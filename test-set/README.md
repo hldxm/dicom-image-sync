@@ -25,9 +25,6 @@ Dev 为每族取 25%（向上取整且至少 2 例），Nightly 为每族取 50%
 
 每个种子都生成相同的 55 个场景族和相同数量的用例，但具体医院、模态、文件规模、故障释放时点及运行顺序不同。三个种子各运行一次 Full，共生成 3,669 个用例实例。
 
-
->
-
 ## 2. V6 被测边界
 
 一轮运行分三段（见 `run-manifest.json` 的 `segments`）：
@@ -45,7 +42,7 @@ sync_job(DISCOVERED/指定夹具态)
   → 即时可见性验证 + 定期复核
 ```
 
-2. **发现段（E01–E06、E08–E09）**：换用 `profiles/discovery-local.yml` 重启 JAR——FTP 直扫开启、端点按院拆成 10 个（`remote-path=/<院码>`）、逐院 `study-dir-depth=3`。E01–E06/E08 只铺源文件、不播种主台账，由待测 JAR 自己完成全链；E09 为 REGISTERED pathReuse 现状反例，预置已注册台账后只让发现层观察同路径内容变化。xxx2 的 image1/image2 双前缀与按院深度模型冲突，不进 E 族轮换（端点仍预建）。E 族（含 E07）每例收卷先删本院端点下的源目录、再清台账行与游标——顺序不可反：后续同院用例 setup 清游标触发 FULL 重扫，残留目录会被重新发现入账（复活 job 二次走链、二次写 Oracle；run 1788314446 实证 61 行复活残留与 E07 单院截面污染）。
+2. **发现段（E01–E06、E08–E14）**：换用 `profiles/discovery-local.yml` 重启 JAR——FTP 直扫开启、端点按院拆成 10 个（`remote-path=/<院码>`）、逐院 `study-dir-depth=3`。E01–E06/E08 只铺源文件、不播种主台账，由待测 JAR 自己完成全链；E09 为 REGISTERED pathReuse 现状反例，预置已注册台账后只让发现层观察同路径内容变化。xxx2 的 image1/image2 双前缀与按院深度模型冲突，不进 E 族轮换（端点仍预建）。E 族（含 E07）每例收卷先删本院端点下的源目录、再清台账行与游标——顺序不可反：后续同院用例 setup 清游标触发 FULL 重扫，残留目录会被重新发现入账。
 3. **切换水印段（E07）**：一次性进程（默认 profile + 命令行开关 `--sync.cutover.watermark.enabled=true`），不依赖调度器。
 
 主段与发现段源面天然隔离：主段素材在 `ftp/cases/*`（发现段端点根 `ftp/<院码>` 之外），两段互不可见。
@@ -97,7 +94,7 @@ E 族（发现层/切换专用）：
 - D14 验证失败时必须保持 `REGISTERED`，同时留下 `verify_remark`、`availability.verify.failed` 和告警日志；触发修复后复核通过必须自愈清除 `verify_remark`（状态保持 REGISTERED），全程日志可见自愈清除记录；
 - D15 必须让后到目录 QUARANTINED，精确断言归属冲突短消息/事件，并保证先到的 REGISTERED owner 不受影响；
 - PR-V5 定期复核已开启（本地 5s 一轮 REGISTERED 抽样）：D14 之外，任何用例周期内的“复核未通过/复核单检查异常/验证复核轮次异常”日志都记为调度复核实账（`run-manifest.json` 的 `schedulerRecheckFindings`）；
-- E 族发现段与主段分别使用 `application-local.yml` 与 `discovery-local.yml`，两份 profile 都必须通过 `sync_testset.config` 的形状校验（复核调度开启、排空标记绑定 `LOCALTEST_WORK_ROOT`、10 个按院 LOCALFTP 端点、`study-dir-depth=3`）。
+- 主段与发现段分别使用 `application-local.yml` 与 `discovery-local.yml`，两份 profile 都必须通过 `sync_testset.config` 的形状校验（复核调度开启、排空标记绑定 `LOCALTEST_WORK_ROOT`、10 个按院 LOCALFTP 端点、`study-dir-depth=3`）。
 
 ## 4. 目录
 
@@ -151,7 +148,7 @@ $env:LOCALTEST_FTP_PASSWORD = '<local-only-password>'
 
 ```powershell
 Copy-Item env\.env.example env\.env
-docker compose --env-file env\.env -f env\compose.yml up -d
+docker compose --env-file env\.env -f env\compose.yml up -d --wait
 ```
 
 Compose 只启动两个数据库容器：
@@ -186,7 +183,7 @@ artifact/app-under-test.jar
 - 10 家医院均有 `oracle-hospital-id`，并显式配置 `quiet-window: "1s"`。
 - 本地 `claim-lease` 固定为 `3s`，保证崩溃恢复族能在用例截止时间内接管。
 
-当前仓库内 `artifact/app-under-test.jar` 若还是旧制品，预检会按设计失败；应由执行人提供新构建的 V6 JAR。
+仓库只提交源码。首次运行前请构建主服务，并用预检核对本次要测试的 JAR。
 
 单独预检：
 

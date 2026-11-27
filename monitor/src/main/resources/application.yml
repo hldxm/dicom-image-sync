@@ -33,8 +33,7 @@ sync-monitor:
   seaweed:
     # 集群存储采集（只读状态查询 GET，不调用任何管理/写接口）。
     # 只走 master 入口：/cluster/status 选主 → 当任 Leader 的 /dir/status（槽位口径 Max/Free）；
-    # 不直连 volume server（生产分散九台存储机，不归监控责任田）。
-    # 生产 master 任一 peer：http://192.0.2.34:9333（35/36 为 raft peers，leader 切换免改配置）。
+    # master-url 配置任一可访问的 master 节点。
     enabled: ${SYNC_MONITOR_WEED_ENABLED:false}
     master-url: ${SYNC_MONITOR_WEED_MASTER:http://127.0.0.1:9333}
     timeout-ms: 4000
@@ -63,6 +62,7 @@ sync-monitor:
     raw-retention-days: 14
     minute-retention-days: 180
     refresh-ms: 600000
+  # final-root 为可选项。live 模式仅检查已配置的院级目录，路径应与主服务一致。
   hospitals:
     - code: xxx1
       name: 医院1
@@ -78,20 +78,14 @@ sync-monitor:
       final-root: /home/xxxSoftware/mount/new/unstructure/xxx4
     - code: xxx5
       name: 医院5
-      # 模态分账号拆通道（jar 侧 6d3f4ab）：xxx5_ct/xxx5_dr/xxx5_mri 与 xxx5 同域
-      # 共归属，台账四码聚合一卡；9-20 切换上线后四码并行在扫。
-      # 未配 active-codes：心跳按 codes 全集逐码判最差（复审 F3），总量聚合同集合；
-      # 本体 xxx5 退役时再收窄 active-codes 为 [xxx5_ct, xxx5_dr, xxx5_mri] 防冻结
-      # 游标长期误报（总量聚合不随之收窄）
+      # codes 聚合同院通道；如需缩小心跳检查范围，可单独设置 active-codes。
       codes: [xxx5, xxx5_ct, xxx5_dr, xxx5_mri]
       final-root: /home/xxxSoftware/mount/new/unstructure/xxx5-new
     - code: xxx11
       name: 医院11
       codes: [xxx6, xxx7, xxx8]   # 医院6/医院7/医院8 三院共扫 remote-root，台账三行聚合一卡
-      # final-root 未定稿（影子期零落盘），切换前按现网 transportPath 核对补齐
     - code: xxx10
       name: 医院10
-      # final-root 未定稿（影子期零落盘），切换前按现网 transportPath 核对补齐
 
 
 logging:
